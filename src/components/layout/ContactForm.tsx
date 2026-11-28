@@ -4,12 +4,14 @@ import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { FormInput, Select, Textarea } from "@/components/ui/FormInput";
 import { useToast } from "@/context/ToastContext";
+import { apiRequest } from "@/lib/api";
 
 export function ContactForm() {
   const { toast } = useToast();
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
 
-  const submit = (e: React.FormEvent<HTMLFormElement>) => {
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const errs: Record<string, string> = {};
@@ -18,8 +20,29 @@ export function ContactForm() {
     if (String(data.get("message")).trim().length < 10) errs.message = "Please write a short message (10+ characters).";
     setErrors(errs);
     if (Object.keys(errs).length) return;
-    e.currentTarget.reset();
-    toast({ title: "Message ready to send", description: "Demo mode — messages are not sent." });
+    const form = e.currentTarget;
+    setSending(true);
+    try {
+      await apiRequest("/api/contact", {
+        method: "POST",
+        body: JSON.stringify({
+          name: String(data.get("name")),
+          email: String(data.get("email")),
+          topic: String(data.get("topic")),
+          message: String(data.get("message")),
+        }),
+      });
+      form.reset();
+      toast({ title: "Message received", description: "Our team will be in touch." });
+    } catch (error) {
+      toast({
+        title: "Unable to send message",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -40,7 +63,7 @@ export function ContactForm() {
         ]}
       />
       <Textarea name="message" label="Message" rows={6} required error={errors.message} />
-      <Button type="submit" size="lg" className="self-start">
+      <Button type="submit" size="lg" className="self-start" loading={sending}>
         Send message
       </Button>
     </form>

@@ -1,7 +1,7 @@
 "use client";
 
 import { MapPin, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { Badge } from "@/components/ui/Badge";
@@ -13,38 +13,73 @@ import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { dzongkhags } from "@/data/regions";
 import { createPersistentStore, useStore } from "@/lib/persistent-store";
+import { apiRequest } from "@/lib/api";
 import type { DeliveryAddress } from "@/types";
 
 const emptyAddress: DeliveryAddress = { fullName: "", phone: "", address: "", dzongkhag: "", gewog: "", notes: "" };
 
 type SavedAddress = DeliveryAddress & { id: string; label: string };
 
-// Persisted locally for the demo, like cart/wishlist — will sync to the API
-// once accounts are backed by the frontend demo.
 const addressStore = createPersistentStore<SavedAddress[]>("hl.addresses", []);
 
 export function Addresses() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const addresses = useStore(addressStore);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyAddress);
   const [label, setLabel] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    void apiRequest<{ addresses: SavedAddress[] }>("/api/addresses")
+      .then(({ addresses: serverAddresses }) => addressStore.set(serverAddresses))
+      .catch((error: unknown) => toast({
+        title: "Unable to load saved addresses",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      }));
+  }, [user?.id, toast]);
 
   const set = (k: keyof DeliveryAddress) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    addressStore.set((prev) => [...prev, { ...form, id: `addr-${Date.now()}`, label: label || "Address" }]);
-    setOpen(false);
-    setForm(emptyAddress);
-    setLabel("");
-    toast({ title: "Address saved" });
+    const next = [...addressStore.get(), { ...form, id: `addr-${Date.now()}`, label: label || "Address" }];
+    setSaving(true);
+    try {
+      if (user) await apiRequest("/api/addresses", { method: "PUT", body: JSON.stringify({ addresses: next }) });
+      addressStore.set(next);
+      setOpen(false);
+      setForm(emptyAddress);
+      setLabel("");
+      toast({ title: "Address saved" });
+    } catch (error) {
+      toast({
+        title: "Unable to save address",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const remove = (id: string) => {
-    addressStore.set((prev) => prev.filter((a) => a.id !== id));
-    toast({ title: "Address removed", variant: "info" });
+  const remove = async (id: string) => {
+    const next = addressStore.get().filter((address) => address.id !== id);
+    try {
+      if (user) await apiRequest("/api/addresses", { method: "PUT", body: JSON.stringify({ addresses: next }) });
+      addressStore.set(next);
+      toast({ title: "Address removed", variant: "info" });
+    } catch (error) {
+      toast({
+        title: "Unable to remove address",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
   };
 
   return (
@@ -87,7 +122,7 @@ export function Addresses() {
         </div>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Add address" footer={<Button type="submit" form="address-form">Save address</Button>}>
+      <Modal open={open} onClose={() => setOpen(false)} title="Add address" footer={<Button type="submit" form="address-form" loading={saving}>Save address</Button>}>
         <form id="address-form" onSubmit={save} className="flex flex-col gap-4">
           <FormInput label="Label" placeholder="e.g. Home, Office" value={label} onChange={(e) => setLabel(e.target.value)} />
           <FormInput label="Full name" value={form.fullName} onChange={set("fullName")} required />

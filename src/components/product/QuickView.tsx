@@ -44,14 +44,15 @@ function QuickViewModal({ product, open, onClose }: { product: Product; open: bo
   const { add } = useCart();
   const { toast } = useToast();
   const artisan = getArtisanById(product.artisanId);
+  const artisanName = artisan?.name ?? product.artisanName;
   const region = getRegion(product.region);
   const soldOut = product.stock === 0;
 
   const onAdd = () => {
-    add(product.id);
+    add(product.id, 1, product);
     toast({
       title: "Added to your cart",
-      description: `${product.name} · by ${artisan?.name}`,
+      description: artisanName ? `${product.name} · by ${artisanName}` : product.name,
       action: { label: "View cart", href: "/cart" },
     });
     onClose();
@@ -75,12 +76,13 @@ function QuickViewModal({ product, open, onClose }: { product: Product; open: bo
             <MapPin className="size-3" aria-hidden />
             {region?.name}
           </p>
-          {artisan && (
+          {artisanName && (
             <p className="mt-2 text-sm text-muted">
-              by{" "}
-              <Link href={`/artisans/${artisan.slug}`} className="font-semibold text-text hover:text-primary" onClick={onClose}>
-                {artisan.name}
-              </Link>
+              by {artisan ? (
+                <Link href={`/artisans/${artisan.slug}`} className="font-semibold text-text hover:text-primary" onClick={onClose}>
+                  {artisanName}
+                </Link>
+              ) : <span className="font-semibold text-text">{artisanName}</span>}
             </p>
           )}
           <div className="mt-3 flex items-center gap-3">

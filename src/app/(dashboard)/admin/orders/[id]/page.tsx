@@ -30,16 +30,24 @@ function AdminOrderDetail() {
     );
   }
 
-  const onConfirm = () => {
-    confirmOrder(order.id);
-    toast({
-      title: "Order confirmed",
-      description:
-        order.paymentMethod === "mobile-banking"
-          ? `Payment for #${order.number} marked as verified.`
-          : `#${order.number} confirmed for cash on delivery.`,
-      variant: "success",
-    });
+  const onConfirm = async () => {
+    try {
+      await confirmOrder(order.id);
+      toast({
+        title: "Order confirmed",
+        description:
+          order.paymentMethod === "mobile-banking"
+            ? `Payment for #${order.number} marked as verified.`
+            : `#${order.number} confirmed for cash on delivery.`,
+        variant: "success",
+      });
+    } catch (error) {
+      toast({
+        title: "Unable to confirm order",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
   };
 
   return (

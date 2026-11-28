@@ -15,24 +15,23 @@ import { QuickViewButton } from "./QuickView";
 import { WishlistButton } from "./WishlistButton";
 
 const NEW_WINDOW_DAYS = 21;
-const REFERENCE_DATE = new Date("2026-09-23T00:00:00");
-
 export function ProductCard({ product, priority, className }: { product: Product; priority?: boolean; className?: string }) {
   const { add } = useCart();
   const { toast } = useToast();
   const artisan = getArtisanById(product.artisanId);
+  const artisanName = artisan?.name ?? product.artisanName;
   const region = getRegion(product.region);
   const href = `/products/${product.slug}`;
   const soldOut = product.stock === 0;
   const lowStock = !soldOut && product.stock <= 3;
-  const isNew =
-    (REFERENCE_DATE.getTime() - new Date(product.createdAt + "T00:00:00").getTime()) / 86_400_000 <= NEW_WINDOW_DAYS;
+  const ageDays = (Date.now() - new Date(`${product.createdAt}T00:00:00`).getTime()) / 86_400_000;
+  const isNew = ageDays >= 0 && ageDays <= NEW_WINDOW_DAYS;
 
   const onAdd = () => {
-    add(product.id);
+    add(product.id, 1, product);
     toast({
       title: "Added to your cart",
-      description: `${product.name} · by ${artisan?.name}`,
+      description: artisanName ? `${product.name} · by ${artisanName}` : product.name,
       action: { label: "View cart", href: "/cart" },
     });
   };
@@ -105,12 +104,13 @@ export function ProductCard({ product, priority, className }: { product: Product
             </span>
           </Link>
         </h3>
-        {artisan && (
+        {artisanName && (
           <p className="mt-1 text-sm text-muted">
-            by{" "}
-            <Link href={`/artisans/${artisan.slug}`} className="font-semibold text-text hover:text-primary">
-              {artisan.name}
-            </Link>
+            by {artisan ? (
+              <Link href={`/artisans/${artisan.slug}`} className="font-semibold text-text hover:text-primary">
+                {artisanName}
+              </Link>
+            ) : <span className="font-semibold text-text">{artisanName}</span>}
           </p>
         )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">

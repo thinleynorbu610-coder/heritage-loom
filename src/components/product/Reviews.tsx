@@ -1,7 +1,7 @@
 "use client";
 
 import { BadgeCheck, MessageSquareText } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FormInput, Textarea } from "@/components/ui/FormInput";
@@ -9,13 +9,10 @@ import { Modal } from "@/components/ui/Overlay";
 import { Rating, RatingInput } from "@/components/ui/Rating";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { formatDate, todayISO } from "@/lib/utils";
+import { formatDate } from "@/lib/utils";
+import { apiRequest } from "@/lib/api";
 import type { Review } from "@/types";
 
-/**
- * Reviews — Phase 2. New reviews are kept in component state for the demo;
- * they will be submitted to `local demo state` later.
- */
 export function Reviews({
   productId,
   productName,
@@ -38,13 +35,28 @@ export function Reviews({
   const [body, setBody] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Illustrative distribution derived from the average (until API provides it).
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ reviews: Review[] }>(`/api/reviews?productId=${encodeURIComponent(productId)}`)
+      .then(({ reviews }) => {
+        if (active) setItems((prev) => [...reviews, ...prev.filter((review) => !reviews.some((remote) => remote.id === review.id))]);
+      })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load reviews",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [productId, toast]);
+
   const dist = [5, 4, 3, 2, 1].map((s) => {
     const fromItems = items.filter((r) => r.rating === s).length;
     return { stars: s, share: items.length ? fromItems / items.length : 0 };
   });
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (!stars) errs.stars = "Please choose a star rating.";
@@ -52,25 +64,27 @@ export function Reviews({
     if (body.trim().length < 10) errs.body = "Please write at least a sentence (10+ characters).";
     setErrors(errs);
     if (Object.keys(errs).length) return;
-    setItems((prev) => [
-      {
-        id: `rev-${Date.now()}`,
-        productId,
-        author: user?.name ?? "Guest",
-        location: "Bhutan",
-        rating: stars,
-        title: title.trim(),
-        body: body.trim(),
-        date: todayISO(),
-        verifiedPurchase: false,
-      },
-      ...prev,
-    ]);
-    setOpen(false);
-    setStars(0);
-    setTitle("");
-    setBody("");
-    toast({ title: "Thank you for your review", description: "Demo mode — reviews are moderated before publishing." });
+    if (!user || user.role !== "customer") {
+      toast({ title: "Sign in to review", description: "Create or log in to a customer account first.", variant: "warning" });
+      return;
+    }
+    try {
+      await apiRequest("/api/reviews", {
+        method: "POST",
+        body: JSON.stringify({ productId, rating: stars, title, body }),
+      });
+      setOpen(false);
+      setStars(0);
+      setTitle("");
+      setBody("");
+      toast({ title: "Thank you for your review", description: "It will appear after moderation." });
+    } catch (error) {
+      toast({
+        title: "Unable to submit review",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
   };
 
   return (

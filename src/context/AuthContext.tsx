@@ -1,10 +1,7 @@
 "use client";
 
-/**
- * DEMO AUTHENTICATION — no credentials are checked and nothing leaves the
- * browser. Sessions are stored locally for this frontend demo.
- */
 import { createContext, useCallback, useContext, useMemo } from "react";
+import { apiRequest, setApiToken } from "@/lib/api";
 import { createPersistentStore, useIsClient, useStore } from "@/lib/persistent-store";
 import type { SessionUser, UserRole } from "@/types";
 
@@ -19,10 +16,17 @@ const sessionStore = createPersistentStore<SessionUser | null>("hl.session", nul
 interface AuthContextValue {
   user: SessionUser | null;
   ready: boolean;
-  loginAs: (role: UserRole) => SessionUser;
-  loginWithEmail: (email: string) => SessionUser;
-  register: (input: { name: string; email: string; phone?: string; role?: UserRole }) => SessionUser;
-  updateProfile: (patch: Partial<Pick<SessionUser, "name" | "email" | "phone">>) => void;
+  loginAs: (role: UserRole) => Promise<SessionUser>;
+  loginWithEmail: (email: string, password: string) => Promise<SessionUser>;
+  register: (input: {
+    name: string;
+    email: string;
+    phone?: string;
+    password: string;
+    role?: Exclude<UserRole, "admin">;
+    artisanApplication?: { region: string; craft: string; about: string };
+  }) => Promise<SessionUser>;
+  updateProfile: (patch: Partial<Pick<SessionUser, "name" | "email" | "phone">>) => Promise<void>;
   logout: () => void;
 }
 
@@ -32,42 +36,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = useStore(sessionStore);
   const ready = useIsClient();
 
-  const loginAs = useCallback((role: UserRole) => {
-    const u = DEMO_ACCOUNTS[role];
+  const loginAs = useCallback(async (role: UserRole) => {
+    const { user, token } = await apiRequest<{ user: SessionUser; token: string }>("/api/auth/login-role", {
+      method: "POST",
+      body: JSON.stringify({ role }),
+    });
+    setApiToken(token);
+    sessionStore.set(user);
+    return user;
+  }, []);
+
+  const loginWithEmail = useCallback(async (email: string, password: string) => {
+    setApiToken(null);
+    sessionStore.set(null);
+    const { user: u, token } = await apiRequest<{ user: SessionUser; token: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    setApiToken(token);
     sessionStore.set(u);
     return u;
   }, []);
 
-  const loginWithEmail = useCallback((email: string) => {
-    const match = Object.values(DEMO_ACCOUNTS).find((a) => a.email.toLowerCase() === email.trim().toLowerCase());
-    const u: SessionUser = match ?? {
-      ...DEMO_ACCOUNTS.customer,
-      id: "usr-guest",
-      email: email.trim(),
-      name: email.split("@")[0].replace(/[._-]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-    };
-    sessionStore.set(u);
-    return u;
+  const register = useCallback<AuthContextValue["register"]>(async (input) => {
+    setApiToken(null);
+    sessionStore.set(null);
+    const { user, token } = await apiRequest<{ user: SessionUser; token: string }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    setApiToken(token);
+    sessionStore.set(user);
+    return user;
   }, []);
 
-  const register = useCallback<AuthContextValue["register"]>(({ name, email, phone, role = "customer" }) => {
-    const u: SessionUser = {
-      id: `usr-${Date.now()}`,
-      name,
-      email,
-      phone,
-      role,
-      artisanId: role === "artisan" ? "art-001" : undefined,
-    };
-    sessionStore.set(u);
-    return u;
+  const updateProfile = useCallback<AuthContextValue["updateProfile"]>(async (patch) => {
+    const { user } = await apiRequest<{ user: SessionUser }>("/api/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+    sessionStore.set(user);
   }, []);
 
-  const updateProfile = useCallback<AuthContextValue["updateProfile"]>((patch) => {
-    sessionStore.set((prev) => (prev ? { ...prev, ...patch } : prev));
+  const logout = useCallback(() => {
+    setApiToken(null);
+    sessionStore.set(null);
   }, []);
-
-  const logout = useCallback(() => sessionStore.set(null), []);
 
   const value = useMemo(
     () => ({ user, ready, loginAs, loginWithEmail, register, updateProfile, logout }),

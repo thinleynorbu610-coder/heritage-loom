@@ -34,17 +34,33 @@ function initialFormFrom(product?: Product) {
 
 const MAX_IMAGES = 4;
 
-/**
- * Add / Edit Product. New listings are submitted into the shared
- * product-submissions store (localStorage-backed, same pattern as orders)
- * with status "pending", so they appear immediately in Admin → Products for
- * review. Approving there makes the listing live in the seller's inventory.
- * Edits are demo-only for now; nothing in the live catalogue is patched.
- */
+async function compressImage(file: File): Promise<string> {
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Unable to read image"));
+    reader.readAsDataURL(file);
+  });
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const element = new window.Image();
+    element.onload = () => resolve(element);
+    element.onerror = () => reject(new Error("Unable to decode image"));
+    element.src = source;
+  });
+  const scale = Math.min(1, 1200 / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Image processing is unavailable in this browser");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
 export function ProductForm({ mode, initial }: { mode: "create" | "edit"; initial?: Product }) {
   const { toast } = useToast();
   const { user } = useAuth();
-  const { submitProduct } = useProductSubmissions();
+  const { submitProduct, updateProduct } = useProductSubmissions();
   const router = useRouter();
   const categories = getCategories();
   const regions = getRegions();
@@ -55,29 +71,35 @@ export function ProductForm({ mode, initial }: { mode: "create" | "edit"; initia
   const [errors, setErrors] = useState<Errors>({});
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [savedStatus, setSavedStatus] = useState<Product["status"]>("pending");
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  const addFiles = (files: FileList | null) => {
+  const addFiles = async (files: FileList | null) => {
     if (!files) return;
     const slots = MAX_IMAGES - images.length;
-    Array.from(files)
-      .slice(0, slots)
-      .forEach((file) => {
-        if (!file.type.startsWith("image/")) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          setImages((prev) => (prev.length >= MAX_IMAGES ? prev : [...prev, { src: String(reader.result), alt: form.name || "Product photo" }]));
-        };
-        reader.readAsDataURL(file);
+    try {
+      const processed: ImageItem[] = [];
+      for (const file of Array.from(files).slice(0, slots)) {
+        if (!file.type.startsWith("image/")) continue;
+        processed.push({ src: await compressImage(file), alt: form.name || "Product photo" });
+      }
+      setImages((prev) => [...prev.slice(0, MAX_IMAGES - processed.length), ...processed]);
+    } catch (error) {
+      toast({
+        title: "Unable to process image",
+        description: error instanceof Error ? error.message : "Please try another image.",
+        variant: "error",
       });
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   };
 
   const removeImage = (i: number) => setImages((prev) => prev.filter((_, idx) => idx !== i));
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Errors = {};
     if (form.name.trim().length < 3) errs.name = "Please enter a product name.";
@@ -94,43 +116,60 @@ export function ProductForm({ mode, initial }: { mode: "create" | "edit"; initia
     setErrors(errs);
     if (Object.keys(errs).length) return;
 
+    if (!user?.artisanId || (mode === "edit" && !initial)) return;
     setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
+    const input = {
+      name: form.name,
+      summary: form.description,
+      price: Number(form.price),
+      stock: Number(form.stock),
+      category: form.category as CategorySlug,
+      type: form.type as ProductType,
+      region: form.region as RegionSlug,
+      materials: form.materials.split(",").map((m) => m.trim()).filter(Boolean),
+      techniqueName: form.technique,
+      culturalSignificance: form.significance,
+      images,
+    };
+    try {
+      const saved = mode === "edit"
+        ? await updateProduct(initial!.id, input)
+        : await submitProduct({ ...input, artisanId: user.artisanId });
+      setSavedStatus(saved.status);
       setDone(true);
-      if (mode === "create" && user?.artisanId) {
-        submitProduct({
-          name: form.name,
-          summary: form.description,
-          price: Number(form.price),
-          stock: Number(form.stock),
-          category: form.category as CategorySlug,
-          type: form.type as ProductType,
-          region: form.region as RegionSlug,
-          artisanId: user.artisanId,
-          materials: form.materials.split(",").map((m) => m.trim()).filter(Boolean),
-          techniqueName: form.technique,
-          culturalSignificance: form.significance,
-          images,
-        });
-      }
-      toast(
-        mode === "edit"
-          ? { title: "Changes saved", description: form.name }
-          : { title: "Product submitted for review", description: form.name },
-      );
-    }, 700);
+      toast(mode === "edit"
+        ? { title: "Changes saved", description: form.name }
+        : saved.status === "active"
+          ? { title: "Product published", description: form.name }
+          : { title: "Product submitted for review", description: form.name });
+    } catch (error) {
+      toast({
+        title: mode === "edit" ? "Unable to update product" : "Unable to submit product",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   if (done) {
     return (
       <div className="max-w-xl rounded-2xl border border-border bg-surface p-8 text-center">
         <CheckCircle2 className="mx-auto size-12 text-success" />
-        <h2 className="mt-4 font-serif text-2xl font-semibold">{mode === "edit" ? "Changes saved" : "Submitted for review"}</h2>
+        <h2 className="mt-4 font-serif text-2xl font-semibold">
+          {mode === "edit"
+            ? "Changes saved"
+            : savedStatus === "active" ? "Product published" : "Submitted for review"}
+        </h2>
         <p className="mt-2 text-muted">
           {mode === "edit" ? (
             <>
               <strong>{form.name}</strong> has been updated.
+            </>
+          ) : savedStatus === "active" ? (
+            <>
+              <strong>{form.name}</strong> is now available in the shop.
             </>
           ) : (
             <>

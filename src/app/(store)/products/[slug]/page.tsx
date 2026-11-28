@@ -24,6 +24,9 @@ import { Breadcrumbs } from "@/components/ui/Misc";
 import { Diamond, MotifDivider } from "@/components/ui/Motif";
 import { Reveal } from "@/components/ui/Reveal";
 import { SmartImage } from "@/components/ui/SmartImage";
+import { PublishedProductView } from "@/components/product/PublishedProductView";
+import { API_BASE_URL } from "@/lib/api";
+import type { Product } from "@/types";
 import {
   getAllProducts,
   getArtisanById,
@@ -38,9 +41,24 @@ export function generateStaticParams() {
   return getAllProducts().map((p) => ({ slug: p.slug }));
 }
 
+export const dynamicParams = true;
+
+async function getPublishedProduct(slug: string): Promise<Product | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/api/catalog/products/${encodeURIComponent(slug)}`, { cache: "no-store" });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`Catalog API returned ${response.status}`);
+    const result = await response.json() as { product: Product };
+    return result.product;
+  } catch (error) {
+    console.error("Unable to load published product:", error);
+    return null;
+  }
+}
+
 export async function generateMetadata({ params }: PageProps<"/products/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  const product = getProductBySlug(slug);
+  const product = getProductBySlug(slug) ?? await getPublishedProduct(slug);
   if (!product) return { title: "Product not found" };
   const artisan = getArtisanById(product.artisanId);
   return { title: product.name, description: `${product.summary} Handmade by ${artisan?.name}.` };
@@ -48,8 +66,9 @@ export async function generateMetadata({ params }: PageProps<"/products/[slug]">
 
 export default async function ProductPage({ params }: PageProps<"/products/[slug]">) {
   const { slug } = await params;
-  const product = getProductBySlug(slug);
+  const product = getProductBySlug(slug) ?? await getPublishedProduct(slug);
   if (!product || product.status !== "active") notFound();
+  if (!getProductBySlug(slug)) return <PublishedProductView product={product} />;
   const artisan = getArtisanById(product.artisanId)!;
   const region = getRegion(product.region)!;
   const category = getCategory(product.category)!;

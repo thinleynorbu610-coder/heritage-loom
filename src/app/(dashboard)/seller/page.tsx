@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -24,19 +25,38 @@ import { Price } from "@/components/ui/Misc";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { sellerMonthlySales, sellerOrders } from "@/data/orders";
 import { downloadCsv, formatDate, formatNu, todayISO } from "@/lib/utils";
-import { getArtisanById, getProductById, getProductsByArtisan } from "@/services/catalog";
+import { getArtisanById } from "@/services/catalog";
 import type { Product } from "@/types";
+import { useSellerOrders } from "@/hooks/useSellerOrders";
+import { useProductSubmissions } from "@/context/ProductSubmissionsContext";
 
 function SellerDashboard() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const sellerOrders = useSellerOrders();
+  const { submissionsByArtisan } = useProductSubmissions();
   const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
-  const products = artisan ? getProductsByArtisan(artisan.id) : [];
+  const products = user?.artisanId ? submissionsByArtisan(user.artisanId) : [];
   const pending = sellerOrders.filter((o) => o.status === "pending").length;
   const completed = sellerOrders.filter((o) => o.status === "delivered").length;
-  const totalSales = sellerMonthlySales.reduce((n, m) => n + m.value, 0);
+  const monthlySales = useMemo(() => {
+    const months = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date();
+      date.setUTCDate(1);
+      date.setUTCMonth(date.getUTCMonth() - (5 - index));
+      const key = date.toISOString().slice(0, 7);
+      return { key, month: date.toLocaleString("en", { month: "short", timeZone: "UTC" }), value: 0 };
+    });
+    const monthByKey = new Map(months.map((month) => [month.key, month]));
+    for (const order of sellerOrders) {
+      if (order.status === "cancelled") continue;
+      const month = monthByKey.get(order.date.slice(0, 7));
+      if (month) month.value += order.total;
+    }
+    return months.map(({ month, value }) => ({ month, value }));
+  }, [sellerOrders]);
+  const totalSales = monthlySales.reduce((total, month) => total + month.value, 0);
   const avgOrderValue = sellerOrders.length ? Math.round(sellerOrders.reduce((n, o) => n + o.total, 0) / sellerOrders.length) : 0;
   const lowStock = products.filter((p) => p.stock > 0 && p.stock <= 3);
   const outOfStock = products.filter((p) => p.stock === 0);
@@ -67,7 +87,7 @@ function SellerDashboard() {
       ],
       [
         ["Order", "Customer", "Product", "Date", "Status", "Amount (Nu.)"],
-        ...sellerOrders.map((o) => [o.number, o.customer, getProductById(o.productId)?.name ?? "—", o.date, o.status, o.total]),
+        ...sellerOrders.map((o) => [o.number, o.customer, products.find((p) => p.id === o.productId)?.name ?? "—", o.date, o.status, o.total]),
       ],
     ]);
     toast({ title: "Report downloaded", description: "Check your browser's downloads." });
@@ -76,7 +96,7 @@ function SellerDashboard() {
   return (
     <>
       <DashboardHeader
-        title={`Welcome back, ${artisan?.name.split(" ")[0] ?? "Artisan"}`}
+        title={`Welcome back, ${artisan?.name.split(" ")[0] ?? user?.name.split(" ")[0] ?? "Artisan"}`}
         description="Here's how your storefront is doing."
         action={
           <Button variant="outline" onClick={exportReport}>
@@ -150,14 +170,14 @@ function SellerDashboard() {
             </span>
           </div>
           <div className="mt-8">
-            <MiniBarChart data={sellerMonthlySales} valueLabel={formatNu} />
+            <MiniBarChart data={monthlySales} valueLabel={formatNu} />
           </div>
         </div>
         <div className="rounded-xl border border-border bg-surface p-6">
           <h2 className="font-serif text-2xl font-semibold">Recent orders</h2>
           <ul className="mt-4 flex flex-col divide-y divide-border">
             {sellerOrders.slice(0, 4).map((o) => {
-              const p = getProductById(o.productId);
+              const p = products.find((product) => product.id === o.productId);
               return (
                 <li key={o.id} className="flex items-center gap-3 py-3">
                   <span className="relative size-11 shrink-0 overflow-hidden rounded-md bg-surface-muted">

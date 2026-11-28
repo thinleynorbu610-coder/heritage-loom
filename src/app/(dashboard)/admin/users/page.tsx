@@ -1,18 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { type Column, DataTable } from "@/components/dashboard/DataTable";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Select } from "@/components/ui/FormInput";
-import { platformUsers } from "@/data/orders";
 import { formatDate } from "@/lib/utils";
+import { apiRequest } from "@/lib/api";
+import { useToast } from "@/context/ToastContext";
 import type { PlatformUser } from "@/types";
 
 function UsersTable() {
   const [role, setRole] = useState("all");
-  const rows = platformUsers.filter((u) => role === "all" || u.role === role);
+  const [users, setUsers] = useState<PlatformUser[]>([]);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ users: PlatformUser[] }>("/api/admin/users")
+      .then(({ users: serverUsers }) => { if (active) setUsers(serverUsers); })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load users",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [toast]);
+
+  const rows = useMemo(() => users.filter((u) => role === "all" || u.role === role), [users, role]);
 
   const columns: Column<PlatformUser>[] = [
     { key: "name", header: "Name", render: (u) => <span className="font-semibold">{u.name}</span> },

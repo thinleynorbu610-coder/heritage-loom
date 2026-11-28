@@ -1,15 +1,10 @@
 "use client";
 
-/**
- * Orders placed in demo mode are stored locally so the full flow
- * (checkout → confirmation → tracking) can be demonstrated.
- *
- */
 import { createContext, useCallback, useContext, useMemo, useEffect } from "react";
-import { demoOrders } from "@/data/orders";
 import { useAuth } from "@/context/AuthContext";
 import { createPersistentStore, useStore } from "@/lib/persistent-store";
-import { addDays, todayISO } from "@/lib/utils";
+import { apiRequest } from "@/lib/api";
+import { useToast } from "@/context/ToastContext";
 import type { DeliveryAddress, Order, OrderLine, PaymentMethodId, PaymentProof } from "@/types";
 
 const placedStore = createPersistentStore<Order[]>("hl.orders", []);
@@ -27,76 +22,53 @@ interface PlaceOrderInput {
 interface OrdersContextValue {
   orders: Order[];
   getByNumber: (number: string) => Order | undefined;
-  placeOrder: (input: PlaceOrderInput) => Order;
+  placeOrder: (input: PlaceOrderInput) => Promise<Order>;
   /** Admin action: verifies payment evidence (if any) and confirms the order. */
-  confirmOrder: (orderId: string) => void;
+  confirmOrder: (orderId: string) => Promise<void>;
 }
 
 const OrdersContext = createContext<OrdersContextValue | null>(null);
 
-const pad = (n: number) => String(n).padStart(4, "0");
-
 export function OrdersProvider({ children }: { children: React.ReactNode }) {
-  const placed = useStore(placedStore);
+  const orders = useStore(placedStore);
   const { user } = useAuth();
+  const { toast } = useToast();
   useEffect(() => {
-    if (user && user.id !== "usr-1") placedStore.set([]);
-  }, [user]);
-  // Demo orders belong only to the original demo customer. Newly registered
-  // accounts must start with an empty order history.
-  const orders = useMemo(
-    () => user?.email === "tenzin@example.bt" ? [...placed, ...demoOrders] : placed,
-    [placed, user?.email],
-  );
+    let active = true;
+    placedStore.set([]);
+    if (!user) return () => { active = false; };
+    const endpoint = user.role === "admin" ? "/api/admin/orders" : "/api/orders";
+    void apiRequest<{ orders: Order[] }>(endpoint)
+      .then(({ orders: serverOrders }) => {
+        if (active) placedStore.set(serverOrders);
+      })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load orders",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [user?.id, user?.role, toast]);
 
   const getByNumber = useCallback(
     (number: string) => orders.find((o) => o.number.toLowerCase() === number.replace(/^#/, "").toLowerCase()),
     [orders],
   );
 
-  const placeOrder = useCallback((input: PlaceOrderInput) => {
-    const all = [...placedStore.get(), ...demoOrders];
-    const next = Math.max(0, ...all.map((o) => Number(o.number.split("-").pop()))) + 1;
-    const today = todayISO();
-    const isCod = input.paymentMethod === "cash-on-delivery";
-    const order: Order = {
-      id: `ord-${Date.now()}`,
-      number: `HL-${today.slice(0, 4)}-${pad(next)}`,
-      customerName: input.customerName,
-      lines: input.lines,
-      subtotal: input.subtotal,
-      delivery: input.delivery,
-      total: input.subtotal + input.delivery,
-      // Every order starts as "placed" — an admin must confirm it before it
-      // moves to "paid". Mobile-banking orders additionally need their
-      // payment evidence checked first; cash-on-delivery does not.
-      status: "placed",
-      paymentMethod: input.paymentMethod,
-      paymentVerification: isCod ? "not-required" : "awaiting-verification",
-      paymentProof: input.paymentProof,
-      address: input.address,
-      placedAt: today,
-      estimatedDelivery: addDays(today, 6),
-      history: [{ status: "placed", date: today }],
-    };
-    placedStore.set((prev) => [order, ...prev]);
+  const placeOrder = useCallback(async (input: PlaceOrderInput) => {
+    const { order } = await apiRequest<{ order: Order }>("/api/orders", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    placedStore.set((prev) => [order, ...prev.filter((item) => item.id !== order.id)]);
     return order;
   }, []);
 
-  const confirmOrder = useCallback((orderId: string) => {
-    const today = todayISO();
-    placedStore.set((prev) =>
-      prev.map((o) =>
-        o.id === orderId && o.status === "placed"
-          ? {
-              ...o,
-              status: "paid",
-              paymentVerification: o.paymentVerification === "awaiting-verification" ? "verified" : o.paymentVerification,
-              history: [...o.history, { status: "paid", date: today }],
-            }
-          : o,
-      ),
-    );
+  const confirmOrder = useCallback(async (orderId: string) => {
+    const { order } = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/confirm`, { method: "PATCH" });
+    placedStore.set((prev) => prev.map((current) => current.id === orderId ? order : current));
   }, []);
 
   const value = useMemo(

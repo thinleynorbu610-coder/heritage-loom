@@ -1,7 +1,7 @@
 "use client";
 
 import { Eye } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { type Column, DataTable } from "@/components/dashboard/DataTable";
@@ -9,23 +9,50 @@ import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Overlay";
 import { useToast } from "@/context/ToastContext";
-import { artisanApplications as initial } from "@/data/orders";
 import { formatDate } from "@/lib/utils";
 import type { ArtisanApplication } from "@/types";
+import { apiRequest } from "@/lib/api";
 
 function ArtisanApprovals() {
   const { toast } = useToast();
-  const [apps, setApps] = useState<ArtisanApplication[]>(initial);
+  const [apps, setApps] = useState<ArtisanApplication[]>([]);
   const [viewing, setViewing] = useState<ArtisanApplication | null>(null);
 
-  const decide = (app: ArtisanApplication, status: "approved" | "rejected") => {
-    setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, status } : a)));
-    setViewing(null);
-    toast({
-      title: status === "approved" ? "Artisan approved" : "Application rejected",
-      description: app.name,
-      variant: status === "approved" ? "success" : "info",
-    });
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ applications: ArtisanApplication[] }>("/api/admin/artisan-applications")
+      .then(({ applications }) => { if (active) setApps(applications); })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load artisan applications",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [toast]);
+
+  const decide = async (app: ArtisanApplication, status: "approved" | "rejected") => {
+    try {
+      await apiRequest(`/api/admin/artisan-applications/${app.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      const updated = { ...app, status };
+      setApps((prev) => prev.map((a) => (a.id === app.id ? updated : a)));
+      setViewing(null);
+      toast({
+        title: status === "approved" ? "Artisan approved" : "Application rejected",
+        description: app.name,
+        variant: status === "approved" ? "success" : "info",
+      });
+    } catch (error) {
+      toast({
+        title: "Unable to update application",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
   };
 
   const columns: Column<ArtisanApplication>[] = [

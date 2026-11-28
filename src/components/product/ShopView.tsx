@@ -15,15 +15,14 @@ import {
   PRODUCT_TYPES,
   SORT_OPTIONS,
   type SortOption,
-  getAllArtisans,
-  getAllProducts,
   getCategories,
   getRegions,
-  searchProducts,
+  searchProductList,
 } from "@/services/catalog";
 import type { CategorySlug, ProductType, RegionSlug } from "@/types";
 import { FilterPanel, type FilterState } from "./FilterPanel";
 import { ProductGrid } from "./ProductCard";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 
 const PAGE_SIZE = 9;
 
@@ -36,6 +35,8 @@ export function ShopView() {
   const pathname = usePathname();
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const { products: publishedProducts, loading } = usePublishedProducts();
+  const all = publishedProducts;
 
   const q = params.get("q") ?? "";
   const sort = (params.get("sort") as SortOption) || "featured";
@@ -51,7 +52,7 @@ export function ShopView() {
 
   const results = useMemo(
     () =>
-      searchProducts({
+      searchProductList(all, {
         q,
         sort,
         categories: state.categories as CategorySlug[],
@@ -62,7 +63,7 @@ export function ShopView() {
         maxPrice: state.maxPrice,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key],
+    [key, all],
   );
 
   // Reset "load more" whenever the query changes.
@@ -87,14 +88,18 @@ export function ShopView() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
-  const all = getAllProducts();
   const count = <T extends string>(field: "category" | "region" | "artisanId" | "type", value: T) =>
     all.filter((p) => p[field] === value).length;
+
+  const artisanOptions = Array.from(new Map(publishedProducts.map((product) => [product.artisanId, {
+    value: product.artisanId,
+    label: product.artisanName ?? "Heritage Loom artisan",
+  }])).values());
 
   const options = {
     categories: getCategories().map((c) => ({ value: c.slug, label: c.name, count: count("category", c.slug) })),
     regions: getRegions().map((r) => ({ value: r.slug, label: r.name, count: count("region", r.slug) })),
-    artisans: getAllArtisans().map((a) => ({ value: a.id, label: a.name, count: count("artisanId", a.id) })),
+    artisans: artisanOptions.map((artisan) => ({ ...artisan, count: count("artisanId", artisan.value) })),
     types: PRODUCT_TYPES.map((t) => ({ value: t, label: t, count: count("type", t) })),
   };
 
@@ -214,15 +219,19 @@ export function ShopView() {
             )}
 
             <div className="mt-8">
-              {results.length === 0 ? (
+              {loading ? (
+                <p className="py-12 text-center text-muted" role="status">Loading seller listings…</p>
+              ) : results.length === 0 ? (
                 <EmptyState
                   icon={<SearchX className="size-6" aria-hidden />}
-                  title="No pieces match your search"
-                  description="Try removing a filter, widening the price range, or searching for a material like “wool” or a region like “Paro”."
+                  title={publishedProducts.length === 0 ? "No seller listings yet" : "No pieces match your search"}
+                  description={publishedProducts.length === 0
+                    ? "Seller products will appear here after they are approved."
+                    : "Try removing a filter, widening the price range, or searching for a material like “wool” or a region like “Paro”."}
                   action={
-                    <>
+                    publishedProducts.length > 0 ? (
                       <Button onClick={() => router.replace(pathname, { scroll: false })}>Clear all filters</Button>
-                    </>
+                    ) : undefined
                   }
                 />
               ) : (

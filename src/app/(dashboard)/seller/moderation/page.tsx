@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, BadgeCheck, Download, MessageSquareWarning, ScrollText, ShieldCheck, Star } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { StatCard } from "@/components/dashboard/StatCard";
@@ -10,9 +10,10 @@ import { Button } from "@/components/ui/Button";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { reviewsForProduct } from "@/data/reviews";
-import { formatDate } from "@/lib/utils";
-import { getArtisanById, getProductsByArtisan } from "@/services/catalog";
+import { downloadCsv, formatDate, todayISO } from "@/lib/utils";
+import { getArtisanById } from "@/services/catalog";
+import { apiRequest } from "@/lib/api";
+import type { Product, Review } from "@/types";
 
 const TABS = ["listings", "feedback", "certifications", "disputes"] as const;
 type Tab = (typeof TABS)[number];
@@ -37,22 +38,99 @@ function ModerationCenter() {
   const { user } = useAuth();
   const { toast } = useToast();
   const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
-  const products = artisan ? getProductsByArtisan(artisan.id) : [];
+  const [products, setProducts] = useState<Product[]>([]);
+  const [reviews, setReviews] = useState<(Review & { sellerReply?: string; product: Product })[]>([]);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [certificationRequested, setCertificationRequested] = useState(false);
+  const [verified, setVerified] = useState(Boolean(user?.artisanVerified || artisan?.verified));
+  const [replyingTo, setReplyingTo] = useState<string | null>(null);
+  const [reply, setReply] = useState("");
   const [tab, setTab] = useState<Tab>("listings");
 
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiRequest<{ submissions: Product[] }>("/api/submissions"),
+      apiRequest<{ reviews: (Review & { sellerReply?: string })[] }>("/api/seller/reviews"),
+      apiRequest<{ policyAcknowledgedAt: string | null; certificationRequestedAt: string | null; artisanVerified: boolean }>("/api/seller/moderation"),
+    ])
+      .then(([submissionResult, reviewResult, moderation]) => {
+        if (!active) return;
+        const sellerProducts = submissionResult.submissions;
+        setProducts(sellerProducts);
+        const productById = new Map(sellerProducts.map((product) => [product.id, product]));
+        setReviews(reviewResult.reviews.flatMap((review) => {
+          const product = productById.get(review.productId);
+          return product ? [{ ...review, product }] : [];
+        }));
+        setAcknowledged(Boolean(moderation.policyAcknowledgedAt));
+        setCertificationRequested(Boolean(moderation.certificationRequestedAt));
+        setVerified(moderation.artisanVerified);
+      })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load moderation data",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [toast]);
+
   const activeListings = products.filter((p) => p.status === "active").length;
-  const reviews = products.flatMap((p) => reviewsForProduct(p.id).map((r) => ({ ...r, product: p })));
   const flagged = reviews.filter((r) => r.rating <= 3);
   const avgRating = reviews.length ? reviews.reduce((n, r) => n + r.rating, 0) / reviews.length : 0;
-  const healthScore = Math.max(0, Math.min(100, 100 - flagged.length * 6 - (artisan?.verified ? 0 : 15)));
+  const healthScore = Math.max(0, Math.min(100, 100 - flagged.length * 6 - (verified ? 0 : 15)));
 
-  const demoAction = (title: string, description?: string) => () => toast({ title, description });
+  const acknowledgePolicy = async () => {
+    try {
+      await apiRequest("/api/seller/moderation/acknowledge", { method: "POST" });
+      setAcknowledged(true);
+      toast({ title: "Policy acknowledged" });
+    } catch (error) {
+      toast({ title: "Unable to acknowledge policy", description: error instanceof Error ? error.message : "Please try again.", variant: "error" });
+    }
+  };
+
+  const sendReply = async (reviewId: string) => {
+    try {
+      await apiRequest(`/api/seller/reviews/${reviewId}/reply`, {
+        method: "PATCH",
+        body: JSON.stringify({ reply }),
+      });
+      setReviews((current) => current.map((item) => item.id === reviewId ? { ...item, sellerReply: reply.trim() } : item));
+      setReplyingTo(null);
+      setReply("");
+      toast({ title: "Reply saved" });
+    } catch (error) {
+      toast({ title: "Unable to save reply", description: error instanceof Error ? error.message : "Please try again.", variant: "error" });
+    }
+  };
+
+  const downloadBadge = () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="96" viewBox="0 0 360 96"><rect width="360" height="96" rx="18" fill="#173f35"/><circle cx="48" cy="48" r="26" fill="#e1bd73"/><path d="M37 48l8 8 15-17" fill="none" stroke="#173f35" stroke-width="5"/><text x="88" y="44" fill="#fff" font-family="serif" font-size="21">Heritage Loom</text><text x="88" y="67" fill="#e1bd73" font-family="sans-serif" font-size="13">Certified Authentic Artisan</text></svg>`;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+    link.download = "heritage-loom-authenticity-badge.svg";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
+  const requestCertification = async () => {
+    try {
+      await apiRequest("/api/seller/moderation/certification-request", { method: "POST" });
+      setCertificationRequested(true);
+      toast({ title: "Authenticity review requested", description: "Your request is now recorded for the guild team." });
+    } catch (error) {
+      toast({ title: "Unable to request certification", description: error instanceof Error ? error.message : "Please try again.", variant: "error" });
+    }
+  };
 
   return (
     <>
       <div className="mb-6 flex flex-wrap items-center gap-2 text-sm">
         <Badge tone="gold">Guild audit</Badge>
-        <span className="text-muted">{artisan?.verified ? "Verified artisan vendor" : "Verification in progress"}</span>
+        <span className="text-muted">{verified ? "Verified artisan vendor" : certificationRequested ? "Certification request submitted" : "Verification in progress"}</span>
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -76,10 +154,10 @@ function ModerationCenter() {
           trend={`${reviews.length} craft review${reviews.length === 1 ? "" : "s"}`}
         />
         <StatCard
-          label="Dispute Cases"
-          value="0"
+          label="Dispute Support"
+          value="—"
           icon={<AlertTriangle className="size-4" />}
-          trend="No active disputes"
+          trend="Contact seller support"
         />
       </div>
 
@@ -97,8 +175,8 @@ function ModerationCenter() {
             </p>
           </div>
         </div>
-        <Button variant="outline" className="shrink-0" onClick={demoAction("Policy acknowledged")}>
-          Acknowledge
+        <Button variant="outline" className="shrink-0" onClick={acknowledgePolicy} disabled={acknowledged}>
+          {acknowledged ? "Acknowledged" : "Acknowledge"}
         </Button>
       </div>
 
@@ -136,7 +214,7 @@ function ModerationCenter() {
                       <p className="text-xs text-muted capitalize">{p.category.replace("-", " ")}</p>
                     </div>
                     <StatusBadge status={p.status} />
-                    {artisan?.verified && (
+                    {verified && (
                       <span className="flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1 text-xs font-semibold text-success">
                         <BadgeCheck className="size-3.5" /> Certified authentic
                       </span>
@@ -166,7 +244,7 @@ function ModerationCenter() {
                         <Stars value={r.rating} />
                         <span className="font-semibold">{r.author}</span>
                         {r.verifiedPurchase && <Badge tone="success">Verified buyer</Badge>}
-                        {r.rating <= 3 && (
+                        {r.rating <= 3 && !r.sellerReply && (
                           <span className="flex items-center gap-1 text-xs font-semibold text-warning">
                             <MessageSquareWarning className="size-3.5" /> Needs a response
                           </span>
@@ -177,9 +255,17 @@ function ModerationCenter() {
                     <p className="text-sm text-muted">
                       On <span className="font-medium text-text">{r.product.name}</span> — &ldquo;{r.body}&rdquo;
                     </p>
-                    <Button variant="outline" size="sm" className="mt-1 self-start" onClick={demoAction("Reply sent", r.author)}>
-                      Reply
-                    </Button>
+                    {r.sellerReply ? (
+                      <p className="rounded-lg bg-surface-muted p-3 text-sm"><strong>Your reply:</strong> {r.sellerReply}</p>
+                    ) : replyingTo === r.id ? (
+                      <div className="flex w-full flex-col gap-2 sm:flex-row">
+                        <input value={reply} onChange={(event) => setReply(event.target.value)} aria-label="Reply to review" className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm" maxLength={1000} />
+                        <Button size="sm" onClick={() => void sendReply(r.id)} disabled={reply.trim().length < 2}>Send reply</Button>
+                        <Button size="sm" variant="outline" onClick={() => { setReplyingTo(null); setReply(""); }}>Cancel</Button>
+                      </div>
+                    ) : (
+                      <Button variant="outline" size="sm" className="mt-1 self-start" onClick={() => setReplyingTo(r.id)}>Reply</Button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -189,14 +275,14 @@ function ModerationCenter() {
 
         {tab === "certifications" && (
           <div className="rounded-xl border border-border bg-surface p-8 text-center">
-            {artisan?.verified ? (
+            {verified ? (
               <>
                 <BadgeCheck className="mx-auto size-10 text-success" />
                 <h3 className="mt-3 font-serif text-xl font-semibold">Certified Authentic — Heritage Loom Guild</h3>
                 <p className="mx-auto mt-2 max-w-md text-sm text-muted">
                   Your identity and craft lineage have been verified. This badge appears on your public artisan profile and every listing.
                 </p>
-                <Button variant="outline" className="mt-5" onClick={demoAction("Badge download started")}>
+                <Button variant="outline" className="mt-5" onClick={downloadBadge}>
                   <Download className="size-4" /> Download Embed Badge
                 </Button>
               </>
@@ -205,8 +291,9 @@ function ModerationCenter() {
                 <AlertTriangle className="mx-auto size-10 text-warning" />
                 <h3 className="mt-3 font-serif text-xl font-semibold">Verification in progress</h3>
                 <p className="mx-auto mt-2 max-w-md text-sm text-muted">
-                  Our guild team is reviewing your submission. Certification usually completes within 3 working days.
+                  {certificationRequested ? "Your certification request is recorded for guild review." : "Request an authenticity review when your storefront is ready."}
                 </p>
+                {!certificationRequested && <Button className="mt-5" onClick={() => void requestCertification()}>Request review</Button>}
               </>
             )}
           </div>
@@ -216,7 +303,7 @@ function ModerationCenter() {
           <div className="rounded-xl border border-border bg-surface p-8 text-center">
             <ShieldCheck className="mx-auto size-10 text-success" />
             <h3 className="mt-3 font-serif text-xl font-semibold">Clean buyer-protection record</h3>
-            <p className="mx-auto mt-2 max-w-md text-sm text-muted">No disputes have been raised against your storefront.</p>
+            <p className="mx-auto mt-2 max-w-md text-sm text-muted">Dispute management is handled by seller support. Contact support if you need help with an order.</p>
           </div>
         )}
       </div>
@@ -226,6 +313,31 @@ function ModerationCenter() {
 
 export default function SellerModerationPage() {
   const { toast } = useToast();
+  const downloadReport = async () => {
+    try {
+      const [submissionResult, reviewResult] = await Promise.all([
+        apiRequest<{ submissions: Product[] }>("/api/submissions"),
+        apiRequest<{ reviews: (Review & { sellerReply?: string })[] }>("/api/seller/reviews"),
+      ]);
+      downloadCsv(`heritage-loom-compliance-${todayISO()}.csv`, [
+        [
+          ["Product", "Category", "Status", "Price (Nu.)", "Stock"],
+          ...submissionResult.submissions.map((product) => [product.name, product.category, product.status, product.price, product.stock]),
+        ],
+        [
+          ["Review date", "Product ID", "Rating", "Review", "Seller reply"],
+          ...reviewResult.reviews.map((review) => [review.date, review.productId, review.rating, review.body, review.sellerReply ?? ""]),
+        ],
+      ]);
+      toast({ title: "Compliance report downloaded", description: "Check your browser's downloads." });
+    } catch (error) {
+      toast({
+        title: "Unable to export compliance report",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
+  };
   return (
     <RequireRole role="artisan">
       <DashboardHeader
@@ -233,11 +345,8 @@ export default function SellerModerationPage() {
         description="Monitor listing compliance, customer reviews and craft authenticity standards for your storefront."
         action={
           <div className="flex flex-wrap gap-3">
-            <Button variant="outline" onClick={() => toast({ title: "Demo only", description: "Report export connects once the API is live." })}>
+            <Button variant="outline" onClick={downloadReport}>
               <Download className="size-4" /> Download Compliance Report
-            </Button>
-            <Button onClick={() => toast({ title: "Authenticity badge requested", description: "The guild team will review within 3 working days." })}>
-              <BadgeCheck className="size-4" /> Request Authenticity Badge
             </Button>
           </div>
         }

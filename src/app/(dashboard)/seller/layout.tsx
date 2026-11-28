@@ -3,8 +3,8 @@
 import { HelpCircle, LayoutGrid, Package, Settings, ShieldCheck, ShoppingBag, TrendingUp, User } from "lucide-react";
 import { DashboardShell, type DashboardNavItem } from "@/components/dashboard/DashboardShell";
 import { useAuth } from "@/context/AuthContext";
-import { sellerOrders } from "@/data/orders";
-import { getArtisanById, getProductsByArtisan } from "@/services/catalog";
+import { useSellerOrders } from "@/hooks/useSellerOrders";
+import { useProductSubmissions } from "@/context/ProductSubmissionsContext";
 
 const secondaryNavItems: DashboardNavItem[] = [
   { label: "Settings", href: "/seller/settings", icon: Settings },
@@ -13,8 +13,9 @@ const secondaryNavItems: DashboardNavItem[] = [
 
 export default function SellerLayout({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
-  const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
-  const productCount = artisan ? getProductsByArtisan(artisan.id).length : 0;
+  const sellerOrders = useSellerOrders();
+  const { submissionsByArtisan } = useProductSubmissions();
+  const productCount = user?.artisanId ? submissionsByArtisan(user.artisanId).length : 0;
   const pendingCount = sellerOrders.filter((o) => o.status === "pending").length;
 
   const navItems: DashboardNavItem[] = [

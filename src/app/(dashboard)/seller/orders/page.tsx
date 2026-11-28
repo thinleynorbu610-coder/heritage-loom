@@ -1,7 +1,7 @@
 "use client";
 
 import { Banknote, Check, CheckCircle2, Eye, Maximize2, Search, ShieldCheck, XCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { type Column, DataTable } from "@/components/dashboard/DataTable";
@@ -11,9 +11,11 @@ import { Checkbox, FormInput } from "@/components/ui/FormInput";
 import { Drawer, Modal } from "@/components/ui/Overlay";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { useToast } from "@/context/ToastContext";
-import { type SellerOrder, type SellerOrderStatus, sellerOrders as initialOrders } from "@/data/orders";
+import { type SellerOrder, type SellerOrderStatus } from "@/data/orders";
 import { cn, formatDate, formatNu } from "@/lib/utils";
 import { getProductById } from "@/services/catalog";
+import { apiRequest } from "@/lib/api";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 
 const STATUS_FLOW: SellerOrderStatus[] = ["pending", "paid", "shipped", "delivered"];
 const TABS = ["all", ...STATUS_FLOW, "cancelled"] as const;
@@ -22,37 +24,80 @@ const SELLER_ACCOUNT = "mBoB ****4821";
 
 function OrdersManager() {
   const { toast } = useToast();
-  const [orders, setOrders] = useState<SellerOrder[]>(initialOrders);
+  const { getById: getPublishedById } = usePublishedProducts();
+  const [orders, setOrders] = useState<SellerOrder[]>([]);
   const [tab, setTab] = useState<(typeof TABS)[number]>("all");
   const [query, setQuery] = useState("");
   const [viewing, setViewing] = useState<SellerOrder | null>(null);
   const [verifying, setVerifying] = useState<SellerOrder | null>(null);
   const [cancelling, setCancelling] = useState<SellerOrder | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ orders: SellerOrder[] }>("/api/seller/orders")
+      .then(({ orders: serverOrders }) => { if (active) setOrders(serverOrders); })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load seller orders",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [toast]);
+
+  const updateStatus = async (order: SellerOrder, status: SellerOrderStatus) => {
+    try {
+      await apiRequest(`/api/seller/orders/${order.orderId ?? order.id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      const updated = { ...order, status };
+      setOrders((prev) => prev.map((item) => item.id === order.id ? updated : item));
+      setViewing((current) => current?.id === order.id ? updated : current);
+      setCancelling(null);
+      toast({ title: `Order #${order.number} marked as ${status}`, description: order.customer });
+    } catch (error) {
+      toast({
+        title: "Unable to update order",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
+  };
+
   const advance = (order: SellerOrder) => {
     const idx = STATUS_FLOW.indexOf(order.status);
     if (idx === -1 || idx === STATUS_FLOW.length - 1) return;
     const next = STATUS_FLOW[idx + 1];
-    setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: next } : o)));
-    setViewing((v) => (v?.id === order.id ? { ...v, status: next } : v));
-    toast({ title: `Order #${order.number} marked as ${next}`, description: order.customer });
+    void updateStatus(order, next);
   };
 
   const confirmPayment = (order: SellerOrder) => {
-    advance(order);
+    void updateStatus(order, "paid");
     setVerifying(null);
   };
 
-  const rejectPayment = (order: SellerOrder) => {
+  const rejectPayment = async (order: SellerOrder) => {
+    try {
+      await apiRequest(`/api/seller/orders/${order.orderId ?? order.id}/payment-proof`, {
+        method: "PATCH",
+        body: JSON.stringify({ decision: "rejected" }),
+      });
+      setOrders((prev) => prev.map((item) => item.id === order.id ? { ...item, paymentVerification: "rejected" } : item));
+      toast({ title: "Payment proof rejected", description: `${order.customer} must resubmit proof.`, variant: "info" });
+    } catch (error) {
+      toast({
+        title: "Unable to reject payment proof",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
     setVerifying(null);
-    toast({ title: "Payment proof rejected", description: `${order.customer} has been notified to resubmit.`, variant: "info" });
   };
 
   const cancel = (order: SellerOrder) => {
-    setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, status: "cancelled" } : o)));
-    setViewing((v) => (v?.id === order.id ? { ...v, status: "cancelled" } : v));
-    setCancelling(null);
-    toast({ title: `Order #${order.number} cancelled`, description: order.customer, variant: "info" });
+    void updateStatus(order, "cancelled");
   };
 
   const filtered = useMemo(() => {
@@ -69,7 +114,7 @@ function OrdersManager() {
   const columns: Column<SellerOrder>[] = [
     { key: "number", header: "Order", render: (o) => <span className="font-mono font-semibold">#{o.number}</span> },
     { key: "customer", header: "Customer", render: (o) => o.customer },
-    { key: "product", header: "Product", hideOnMobile: true, render: (o) => getProductById(o.productId)?.name ?? "—" },
+    { key: "product", header: "Product", hideOnMobile: true, render: (o) => (getProductById(o.productId) ?? getPublishedById(o.productId))?.name ?? "—" },
     { key: "total", header: "Total", render: (o) => formatNu(o.total) },
     { key: "date", header: "Date", hideOnMobile: true, render: (o) => formatDate(o.date) },
     { key: "status", header: "Status", render: (o) => <StatusBadge status={o.status} /> },
@@ -200,7 +245,8 @@ function OrderDetailDrawer({
   onVerify: (o: SellerOrder) => void;
   onRequestCancel: (o: SellerOrder) => void;
 }) {
-  const product = order ? getProductById(order.productId) : undefined;
+  const { getById: getPublishedById } = usePublishedProducts();
+  const product = order ? getProductById(order.productId) ?? getPublishedById(order.productId) : undefined;
   const canAdvance = order ? order.status !== "pending" && order.status !== "delivered" && order.status !== "cancelled" : false;
   const canCancel = order ? order.status === "pending" || order.status === "paid" : false;
 
@@ -387,7 +433,13 @@ function VerifyPaymentDrawer({
                 </button>
               </div>
               <div className="mt-3 rounded-xl border border-border bg-surface-muted p-5">
-                <ReceiptMock order={order} />
+                {order.paymentProof?.screenshotDataUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- user-uploaded data URL
+                  <img src={order.paymentProof.screenshotDataUrl} alt="Customer-submitted payment receipt" className="mx-auto max-h-80 rounded-xl object-contain" />
+                ) : (
+                  <p className="text-sm text-muted">No payment receipt was uploaded for this order.</p>
+                )}
+                <p className="mt-3 text-center text-sm">Transaction reference: {order.paymentProof?.transactionNumber || order.paymentRef || "—"}</p>
               </div>
             </div>
 
@@ -427,7 +479,12 @@ function VerifyPaymentDrawer({
 
       {order && (
         <Modal open={zoomed} onClose={() => setZoomed(false)} title="Uploaded receipt" size="sm">
-          <ReceiptMock order={order} large />
+          {order.paymentProof?.screenshotDataUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element -- user-uploaded data URL
+            <img src={order.paymentProof.screenshotDataUrl} alt="Customer-submitted payment receipt" className="mx-auto max-h-[75vh] rounded-xl object-contain" />
+          ) : (
+            <p className="text-sm text-muted">No payment receipt was uploaded for this order.</p>
+          )}
         </Modal>
       )}
     </>

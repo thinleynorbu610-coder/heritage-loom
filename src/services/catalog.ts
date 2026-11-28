@@ -65,8 +65,12 @@ export function getRelatedProducts(product: Product, limit = 4) {
 }
 
 export function searchProducts(query: ProductQuery) {
+  return searchProductList(getAllProducts(), query);
+}
+
+export function searchProductList(products: Product[], query: ProductQuery) {
   const q = query.q?.trim().toLowerCase();
-  let list = getAllProducts().filter((p) => {
+  let list = products.filter((p) => {
     if (query.categories?.length && !query.categories.includes(p.category)) return false;
     if (query.regions?.length && !query.regions.includes(p.region)) return false;
     if (query.artisans?.length && !query.artisans.includes(p.artisanId)) return false;
@@ -75,7 +79,7 @@ export function searchProducts(query: ProductQuery) {
     if (query.maxPrice != null && p.price > query.maxPrice) return false;
     if (q) {
       const artisan = getArtisanById(p.artisanId);
-      const haystack = [p.name, p.summary, p.category, p.region, p.technique.name, artisan?.name, ...p.materials]
+      const haystack = [p.name, p.summary, p.category, p.region, p.technique.name, artisan?.name ?? p.artisanName, ...p.materials]
         .join(" ")
         .toLowerCase();
       if (!q.split(/\s+/).every((term) => haystack.includes(term))) return false;

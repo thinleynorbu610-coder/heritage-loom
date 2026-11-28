@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { Badge } from "@/components/ui/Badge";
@@ -9,59 +9,80 @@ import { FormInput, Select, Textarea } from "@/components/ui/FormInput";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { createPersistentStore, useStore } from "@/lib/persistent-store";
+import { apiRequest } from "@/lib/api";
 import { getArtisanById, getRegions } from "@/services/catalog";
+import { initials } from "@/lib/utils";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 
 type ProfileOverride = { name: string; specialty: string; region: string; village: string; story: string };
-
-// Local overrides for the demo — the catalog's seed data stays the source of
-// truth elsewhere until profile persistence is added; this keeps a
-// seller's own edits (and this page's preview) consistent across reloads.
-const profileOverridesStore = createPersistentStore<Record<string, ProfileOverride>>("hl.sellerProfileOverrides", {});
 
 function SellerProfileForm() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { refresh: refreshPublishedProducts } = usePublishedProducts();
   const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
-  const overrides = useStore(profileOverridesStore);
-  const saved = user?.artisanId ? overrides[user.artisanId] : undefined;
   const regions = getRegions();
   const [form, setForm] = useState<ProfileOverride>({
-    name: saved?.name ?? artisan?.name ?? "",
-    specialty: saved?.specialty ?? artisan?.specialty ?? "",
-    region: saved?.region ?? artisan?.region ?? "",
-    village: saved?.village ?? artisan?.village ?? "",
-    story: saved?.story ?? artisan?.story ?? "",
+    name: artisan?.name ?? user?.name ?? "",
+    specialty: artisan?.specialty ?? "",
+    region: artisan?.region ?? "",
+    village: artisan?.village ?? "",
+    story: artisan?.story ?? "",
   });
   const [saving, setSaving] = useState(false);
 
-  if (!artisan) return null;
+  useEffect(() => {
+    if (!user) return;
+    void apiRequest<{ profile: ProfileOverride | null }>("/api/seller/profile")
+      .then(({ profile }) => {
+        if (profile) setForm(profile);
+      })
+      .catch((error: unknown) => toast({
+        title: "Unable to load seller profile",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      }));
+  }, [user?.id, user?.artisanId, toast]);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    window.setTimeout(() => {
-      setSaving(false);
-      profileOverridesStore.set((prev) => ({ ...prev, [user!.artisanId!]: form }));
+    try {
+      await apiRequest("/api/seller/profile", { method: "PUT", body: JSON.stringify(form) });
+      await refreshPublishedProducts();
       toast({ title: "Profile updated", description: "Changes will appear on your public artisan page." });
-    }, 500);
+    } catch (error) {
+      toast({
+        title: "Unable to save profile",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="grid gap-8 lg:grid-cols-[280px_1fr]">
       <div className="flex flex-col items-center gap-4 rounded-xl border border-border bg-surface p-6 text-center">
-        <span className="relative size-32 overflow-hidden rounded-full bg-surface-muted">
-          <SmartImage src={artisan.portrait} alt="" fill sizes="128px" className="object-cover" />
-        </span>
+        {artisan?.portrait ? (
+          <span className="relative size-32 overflow-hidden rounded-full bg-surface-muted">
+            <SmartImage src={artisan.portrait} alt="" fill sizes="128px" className="object-cover" />
+          </span>
+        ) : (
+          <span className="flex size-32 items-center justify-center rounded-full bg-surface-muted text-3xl font-semibold text-muted">
+            {initials(form.name || "Artisan")}
+          </span>
+        )}
         <div>
           <p className="font-semibold">{form.name}</p>
           <p className="text-sm text-muted">{form.specialty}</p>
         </div>
-        {artisan.verified ? <Badge tone="success">Verified</Badge> : <Badge tone="warning">Pending verification</Badge>}
+        {user?.artisanVerified || artisan?.verified ? <Badge tone="success">Verified</Badge> : <Badge tone="warning">Pending verification</Badge>}
         <Button
           variant="outline"
           size="sm"
-          onClick={() => toast({ title: "Demo only", description: "Photo uploads connect once storage is live." })}
+          onClick={() => toast({ title: "Photo upload unavailable", description: "Configure an image storage provider before uploading profile photos.", variant: "warning" })}
         >
           Change photo
         </Button>

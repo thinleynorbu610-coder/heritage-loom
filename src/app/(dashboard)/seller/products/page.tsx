@@ -13,7 +13,6 @@ import { useAuth } from "@/context/AuthContext";
 import { useProductSubmissions } from "@/context/ProductSubmissionsContext";
 import { useToast } from "@/context/ToastContext";
 import { cn, formatNu } from "@/lib/utils";
-import { getArtisanById, getProductsByArtisan } from "@/services/catalog";
 import type { Product } from "@/types";
 
 type SortOption = "name" | "price-asc" | "price-desc" | "stock-asc";
@@ -55,18 +54,13 @@ function StockCell({ product }: { product: Product }) {
 function ProductsTable() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const { submissionsByArtisan } = useProductSubmissions();
-  const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
+  const { submissionsByArtisan, removeProduct } = useProductSubmissions();
+  const allProducts = useMemo(
+    () => user?.artisanId ? submissionsByArtisan(user.artisanId) : [],
+    [user?.artisanId, submissionsByArtisan],
+  );
 
-  const allProducts = useMemo(() => {
-    if (!artisan) return [];
-    const base = getProductsByArtisan(artisan.id);
-    const baseIds = new Set(base.map((p) => p.id));
-    return [...submissionsByArtisan(artisan.id).filter((p) => !baseIds.has(p.id)), ...base];
-  }, [artisan, submissionsByArtisan]);
-
-  const [hiddenIds, setHiddenIds] = useState<Set<string>>(new Set());
-  const products = useMemo(() => allProducts.filter((p) => !hiddenIds.has(p.id)), [allProducts, hiddenIds]);
+  const products = allProducts;
   const [removing, setRemoving] = useState<Product | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
@@ -89,11 +83,19 @@ function ProductsTable() {
     });
   }, [products, query, category, sort]);
 
-  const confirmRemove = () => {
+  const confirmRemove = async () => {
     if (!removing) return;
-    setHiddenIds((prev) => new Set(prev).add(removing.id));
-    toast({ title: "Product removed", description: removing.name, variant: "info" });
-    setRemoving(null);
+    try {
+      await removeProduct(removing.id);
+      toast({ title: "Product removed", description: removing.name, variant: "info" });
+      setRemoving(null);
+    } catch (error) {
+      toast({
+        title: "Unable to remove product",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    }
   };
 
   return (

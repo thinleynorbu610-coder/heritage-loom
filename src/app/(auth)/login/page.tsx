@@ -7,7 +7,7 @@ import { Suspense, useState } from "react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { Checkbox, FormInput } from "@/components/ui/FormInput";
-import { DEMO_ACCOUNTS, dashboardPathFor, useAuth } from "@/context/AuthContext";
+import { dashboardPathFor, useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import type { UserRole } from "@/types";
 
@@ -23,7 +23,7 @@ function LoginForm() {
 
   const redirect = (role: UserRole) => router.push(params.get("next") || dashboardPathFor(role));
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs: typeof errors = {};
     if (!/^\S+@\S+\.\S+$/.test(email)) errs.email = "Please enter a valid email address.";
@@ -31,18 +31,36 @@ function LoginForm() {
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setLoading(true);
-    window.setTimeout(() => {
-      const user = loginWithEmail(email);
-      setLoading(false);
-      toast({ title: `Welcome back, ${user.name.split(" ")[0]}`, description: "Demo login — no password is verified." });
+    try {
+      const user = await loginWithEmail(email, password);
+      toast({ title: `Welcome back, ${user.name.split(" ")[0]}` });
       redirect(user.role);
-    }, 500);
+    } catch (error) {
+      toast({
+        title: "Unable to log in",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const quickLogin = (role: UserRole) => {
-    const user = loginAs(role);
-    toast({ title: `Welcome back, ${user.name.split(" ")[0]}`, description: "Demo login — no password is verified." });
-    redirect(user.role);
+  const quickLogin = async (role: UserRole) => {
+    setLoading(true);
+    try {
+      const user = await loginAs(role);
+      toast({ title: `Welcome back, ${user.name.split(" ")[0]}`, description: "Development demo account." });
+      redirect(user.role);
+    } catch (error) {
+      toast({
+        title: "Unable to log in",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -82,7 +100,7 @@ function LoginForm() {
       <div className="mt-6 flex items-start gap-2 rounded-lg border border-info/20 bg-info-soft p-4 text-sm text-info">
         <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
         <p>
-          This is a demo — any email/password logs you in. Try a role:{" "}
+          Development demo access:{" "}
           <button type="button" onClick={() => quickLogin("customer")} className="font-semibold underline underline-offset-2">
             Customer
           </button>
@@ -90,7 +108,7 @@ function LoginForm() {
           <button type="button" onClick={() => quickLogin("artisan")} className="font-semibold underline underline-offset-2">
             Artisan
           </button>
-          , or{" "}
+          ,           or{" "}
           <button type="button" onClick={() => quickLogin("admin")} className="font-semibold underline underline-offset-2">
             Admin
           </button>

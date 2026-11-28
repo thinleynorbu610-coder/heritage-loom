@@ -27,6 +27,8 @@ import { MotifDivider } from "@/components/ui/Motif";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 import { useOrders } from "@/context/OrdersContext";
+import { useToast } from "@/context/ToastContext";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 import { dzongkhags } from "@/data/regions";
 import { useIsClient } from "@/lib/persistent-store";
 import { addDays, cn, formatDate, formatNu, todayISO } from "@/lib/utils";
@@ -106,8 +108,10 @@ export function CheckoutFlow() {
 
 function CheckoutInner() {
   const { user } = useAuth();
+  const { toast } = useToast();
   const { lines, subtotal, delivery, total, clear } = useCart();
   const { placeOrder } = useOrders();
+  const { getById: getPublishedById } = usePublishedProducts();
 
   const [step, setStep] = useState(0);
   const [address, setAddress] = useState<DeliveryAddress>({
@@ -181,17 +185,21 @@ function CheckoutInner() {
     goTo(2);
   };
 
-  const place = () => {
+  const place = async () => {
     if (!agree) {
       setAgreeError(true);
       return;
     }
     setPlacing(true);
-    // Brief UI pause for feedback. No network request is made in demo mode.
-    window.setTimeout(() => {
-      const o = placeOrder({
+    try {
+      const o = await placeOrder({
         customerName: address.fullName,
-        lines: lines.map((l) => ({ productId: l.product.id, quantity: l.quantity, unitPrice: l.product.price })),
+        lines: lines.map((l) => ({
+          productId: l.product.id,
+          quantity: l.quantity,
+          unitPrice: l.product.price,
+          artisanId: l.product.artisanId,
+        })),
         subtotal,
         delivery,
         address,
@@ -200,9 +208,16 @@ function CheckoutInner() {
       });
       setOrder(o);
       clear();
-      setPlacing(false);
       goTo(3);
-    }, 900);
+    } catch (error) {
+      toast({
+        title: "Unable to place order",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setPlacing(false);
+    }
   };
 
   if (!order && lines.length === 0) {
@@ -223,7 +238,10 @@ function CheckoutInner() {
     ? Array.from(
         new Set(
           order.lines
-            .map((l) => getArtisanById(getProductById(l.productId)?.artisanId ?? "")?.name)
+            .map((l) => {
+              const product = getProductById(l.productId) ?? getPublishedById(l.productId);
+              return product?.artisanName ?? getArtisanById(product?.artisanId ?? "")?.name;
+            })
             .filter((n): n is string => !!n),
         ),
       )

@@ -15,11 +15,13 @@ import { useOrders } from "@/context/OrdersContext";
 import { useWishlist } from "@/context/WishlistContext";
 import { formatDate } from "@/lib/utils";
 import { getProductById } from "@/services/catalog";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 
 function Overview() {
   const { user } = useAuth();
   const { orders } = useOrders();
   const { ids } = useWishlist();
+  const { getById: getPublishedById } = usePublishedProducts();
   const pending = orders.filter((o) => !["delivered", "cancelled"].includes(o.status)).length;
   const delivered = orders.filter((o) => o.status === "delivered").length;
 
@@ -51,7 +53,7 @@ function Overview() {
         ) : (
           <ul className="mt-4 flex flex-col gap-3">
             {orders.slice(0, 3).map((o) => {
-              const firstProduct = getProductById(o.lines[0]?.productId);
+              const firstProduct = getProductById(o.lines[0]?.productId) ?? getPublishedById(o.lines[0]?.productId ?? "");
               return (
                 <li key={o.id}>
                   <Link href={`/track-order?order=${o.number}`} className="flex items-center gap-4 rounded-xl border border-border bg-surface p-4 transition-colors hover:border-primary">

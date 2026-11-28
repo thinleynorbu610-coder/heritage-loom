@@ -1,3 +1,5 @@
+"use client";
+
 import { Check, Clock, CreditCard, Home, Package, ShoppingBag } from "lucide-react";
 import Link from "next/link";
 import { SmartImage } from "@/components/ui/SmartImage";
@@ -5,18 +7,21 @@ import { StatusBadge } from "@/components/ui/Badge";
 import { cn, formatDate, formatNu } from "@/lib/utils";
 import { getArtisanById, getProductById } from "@/services/catalog";
 import type { Order, OrderStatus as Status } from "@/types";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 
 const FLOW: { status: Status; label: string; description: string; icon: typeof Check }[] = [
   { status: "placed", label: "Order Placed", description: "We've received your order.", icon: ShoppingBag },
   { status: "paid", label: "Payment Confirmed", description: "Your payment has been confirmed.", icon: CreditCard },
-  { status: "preparing", label: "Preparing", description: "The artisan is preparing and packing your piece.", icon: Package },
+  { status: "shipped", label: "Shipped", description: "Your order is on its way.", icon: Package },
   { status: "delivered", label: "Delivered", description: "Delivered to your address.", icon: Home },
 ];
 
 /** Visual progress tracker — horizontal on desktop, vertical on mobile. */
-export function OrderProgress({ order }: { order: Order }) {
-  const currentIndex = FLOW.findIndex((f) => f.status === order.status);
-  const dateFor = (s: Status) => order.history.find((h) => h.status === s)?.date;
+export function OrderProgress({ order }: { order: Pick<Order, "status" | "history"> }) {
+  const displayStatus = order.status === "preparing" ? "shipped" : order.status;
+  const currentIndex = FLOW.findIndex((f) => f.status === displayStatus);
+  const dateFor = (s: Status) => order.history.find((h) => h.status === s)?.date
+    ?? (s === "shipped" ? order.history.find((h) => h.status === "preparing")?.date : undefined);
   const pct = (Math.max(0, currentIndex) / (FLOW.length - 1)) * 100;
 
   return (
@@ -87,6 +92,7 @@ export function OrderProgress({ order }: { order: Order }) {
 }
 
 export function OrderDetails({ order }: { order: Order }) {
+  const { getById: getPublishedById } = usePublishedProducts();
   const current = FLOW.find((f) => f.status === order.status);
   return (
     <div className="flex flex-col gap-8">
@@ -123,7 +129,7 @@ export function OrderDetails({ order }: { order: Order }) {
           <h2 className="font-serif text-2xl font-semibold">Items</h2>
           <ul className="mt-5 divide-y divide-border">
             {order.lines.map((l) => {
-              const p = getProductById(l.productId);
+              const p = getProductById(l.productId) ?? getPublishedById(l.productId);
               const a = p ? getArtisanById(p.artisanId) : undefined;
               if (!p) return null;
               return (

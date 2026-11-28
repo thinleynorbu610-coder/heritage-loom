@@ -5,15 +5,20 @@ import { RequireRole } from "@/components/account/RequireRole";
 import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { ProductForm } from "@/components/seller/ProductForm";
 import { LinkButton } from "@/components/ui/Button";
-import { getProductById } from "@/services/catalog";
+import { useProductSubmissions } from "@/context/ProductSubmissionsContext";
+import { useAuth } from "@/context/AuthContext";
 
 export default function EditProductPage() {
   const { id } = useParams<{ id: string }>();
-  const product = getProductById(id);
+  const { user } = useAuth();
+  const { submissions, loading } = useProductSubmissions();
+  const product = submissions.find((item) => item.id === id && item.artisanId === user?.artisanId);
 
   return (
     <RequireRole role="artisan">
-      {product ? (
+      {loading ? (
+        <p className="py-10 text-center text-muted">Loading product…</p>
+      ) : product ? (
         <>
           <DashboardHeader title="Edit Product" description={product.name} />
           <ProductForm mode="edit" initial={product} />

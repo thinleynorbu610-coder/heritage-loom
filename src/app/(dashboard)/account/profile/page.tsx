@@ -19,14 +19,21 @@ function ProfileForm() {
   const [form, setForm] = useState({ name: user?.name ?? "", email: user?.email ?? "", phone: user?.phone ?? "" });
   const [saving, setSaving] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    window.setTimeout(() => {
-      updateProfile(form);
-      setSaving(false);
+    try {
+      await updateProfile(form);
       toast({ title: "Profile updated" });
-    }, 400);
+    } catch (error) {
+      toast({
+        title: "Unable to update profile",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

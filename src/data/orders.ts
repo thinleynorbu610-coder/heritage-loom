@@ -77,6 +77,7 @@ export type SellerOrderStatus = "pending" | "paid" | "shipped" | "delivered" | "
 
 export interface SellerOrder {
   id: string;
+  orderId?: string;
   number: string;
   customer: string;
   customerEmail: string;
@@ -90,6 +91,8 @@ export interface SellerOrder {
   paymentMethod: string;
   /** Transaction / journal number from the buyer's payment receipt. */
   paymentRef: string;
+  paymentProof?: { screenshotDataUrl: string; transactionNumber: string };
+  paymentVerification?: "not-required" | "awaiting-verification" | "verified" | "rejected";
 }
 
 /** Orders received by the demo artisan (Pema Choden) — seller dashboard. */

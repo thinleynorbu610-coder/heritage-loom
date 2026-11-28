@@ -1,9 +1,8 @@
 /**
  * Domain types for Heritage Loom.
  *
- * These mirror the shapes the planned Go REST API is expected to return, so
- * mock data in `src/data` can later be swapped for API responses without
- * touching components. IDs are strings for local demo records.
+ * These shapes are shared with the Express REST API and local demo data.
+ * IDs are strings for local demo records.
  */
 
 export type ID = string;
@@ -87,6 +86,8 @@ export interface Product {
   category: CategorySlug;
   type: ProductType;
   artisanId: ID;
+  artisanName?: string;
+  artisanVerified?: boolean;
   region: RegionSlug;
   materials: string[];
   technique: { name: string; description: string };
@@ -137,6 +138,7 @@ export interface OrderLine {
   productId: ID;
   quantity: number;
   unitPrice: number;
+  artisanId?: ID;
 }
 
 export interface PaymentProof {
@@ -144,7 +146,7 @@ export interface PaymentProof {
   transactionNumber: string;
 }
 
-export type PaymentVerificationStatus = "not-required" | "awaiting-verification" | "verified";
+export type PaymentVerificationStatus = "not-required" | "awaiting-verification" | "verified" | "rejected";
 
 export interface Order {
   id: ID;
@@ -175,6 +177,7 @@ export interface SessionUser {
   phone?: string;
   role: UserRole;
   artisanId?: ID;
+  artisanVerified?: boolean;
 }
 
 export type ApprovalStatus = "pending" | "approved" | "rejected";

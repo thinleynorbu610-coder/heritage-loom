@@ -2,23 +2,60 @@
 
 import { PackageSearch, Search } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { FormInput } from "@/components/ui/FormInput";
 import { Skeleton } from "@/components/ui/LoadingSkeleton";
-import { useOrders } from "@/context/OrdersContext";
 import { useIsClient } from "@/lib/persistent-store";
-import { OrderDetails } from "./OrderStatus";
+import { ApiError, apiRequest } from "@/lib/api";
+import { useToast } from "@/context/ToastContext";
+import { OrderProgress } from "./OrderStatus";
+import type { OrderStatus } from "@/types";
+
+type TrackedOrder = {
+  number: string;
+  status: OrderStatus;
+  paymentVerification: string;
+  placedAt: string;
+  estimatedDelivery: string;
+  history: { status: OrderStatus; date: string }[];
+};
 
 export function TrackOrderView() {
   const params = useSearchParams();
   const router = useRouter();
   const isClient = useIsClient();
-  const { getByNumber } = useOrders();
+  const { toast } = useToast();
   const query = params.get("order") ?? "";
   const [value, setValue] = useState(query);
-  const order = query ? getByNumber(query) : undefined;
+  const [order, setOrder] = useState<TrackedOrder | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setValue(query);
+    if (!query || !isClient) {
+      setOrder(null);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    void apiRequest<{ order: TrackedOrder }>(`/api/orders/track/${encodeURIComponent(query)}`)
+      .then(({ order: tracked }) => { if (active) setOrder(tracked); })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setOrder(null);
+        if (!(error instanceof ApiError) || error.status !== 404) {
+          toast({
+            title: "Unable to track order",
+            description: error instanceof Error ? error.message : "Please try again.",
+            variant: "error",
+          });
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [query, isClient, toast]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,10 +80,21 @@ export function TrackOrderView() {
         </Button>
       </form>
 
-      {query && !isClient ? (
+      {query && (!isClient || loading) ? (
         <Skeleton className="h-80 w-full" />
       ) : query && order ? (
-        <OrderDetails order={order} />
+        <div className="flex flex-col gap-6 rounded-2xl border border-border bg-surface p-6 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-sm text-muted">Order number</p>
+              <p className="font-mono text-2xl font-bold">#{order.number}</p>
+            </div>
+            <div className="text-sm text-muted">
+              Estimated delivery: <strong className="text-text">{order.estimatedDelivery}</strong>
+            </div>
+          </div>
+          <OrderProgress order={order} />
+        </div>
       ) : query ? (
         <EmptyState
           icon={<PackageSearch className="size-6" aria-hidden />}

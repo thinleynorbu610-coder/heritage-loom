@@ -7,6 +7,8 @@ import { DashboardHeader } from "@/components/dashboard/DashboardShell";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/FormInput";
 import { useToast } from "@/context/ToastContext";
+import { useAuth } from "@/context/AuthContext";
+import { apiRequest } from "@/lib/api";
 
 const FAQS = [
   {
@@ -37,20 +39,37 @@ const FAQS = [
 
 function HelpCenter() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!message.trim()) return;
     setSending(true);
-    window.setTimeout(() => {
-      setSending(false);
+    try {
+      await apiRequest("/api/contact", {
+        method: "POST",
+        body: JSON.stringify({
+          name: user?.name ?? "",
+          email: user?.email ?? "",
+          topic: "selling",
+          message: message.trim(),
+        }),
+      });
       setSent(true);
       setMessage("");
       toast({ title: "Message sent", description: "Our seller support team will reply within one working day." });
-    }, 600);
+    } catch (error) {
+      toast({
+        title: "Unable to send message",
+        description: error instanceof Error ? error.message : "Please try again.",
+        variant: "error",
+      });
+    } finally {
+      setSending(false);
+    }
   };
 
   return (

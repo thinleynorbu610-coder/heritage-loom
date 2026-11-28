@@ -12,9 +12,11 @@ import { SmartImage } from "@/components/ui/SmartImage";
 import { useOrders } from "@/context/OrdersContext";
 import { formatDate, pluralize } from "@/lib/utils";
 import { getProductById } from "@/services/catalog";
+import { usePublishedProducts } from "@/context/PublishedProductsContext";
 
 function Orders() {
   const { orders } = useOrders();
+  const { getById: getPublishedById } = usePublishedProducts();
 
   if (orders.length === 0) {
     return (
@@ -41,7 +43,7 @@ function Orders() {
           <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex -space-x-3">
               {o.lines.slice(0, 4).map((l) => {
-                const p = getProductById(l.productId);
+                const p = getProductById(l.productId) ?? getPublishedById(l.productId);
                 return p ? (
                   <span key={l.productId} className="relative size-14 shrink-0 overflow-hidden rounded-lg border-2 border-surface bg-surface-muted">
                     <SmartImage src={p.images[0].src} alt="" fill sizes="56px" className="object-cover" />

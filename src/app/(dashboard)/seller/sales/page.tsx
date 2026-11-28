@@ -10,20 +10,42 @@ import { Button, LinkButton } from "@/components/ui/Button";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
-import { sellerMonthlySales, sellerOrders } from "@/data/orders";
 import { formatNu } from "@/lib/utils";
-import { getArtisanById, getProductsByArtisan } from "@/services/catalog";
+import { getArtisanById } from "@/services/catalog";
+import { useSellerOrders } from "@/hooks/useSellerOrders";
+import { useMemo } from "react";
+import { useProductSubmissions } from "@/context/ProductSubmissionsContext";
+import { downloadCsv, todayISO } from "@/lib/utils";
 
 const DONUT_COLORS = ["var(--primary)", "var(--secondary)", "var(--accent)", "var(--info)"];
 
 function Analytics() {
   const { user } = useAuth();
   const { toast } = useToast();
+  const sellerOrders = useSellerOrders();
+  const { submissionsByArtisan } = useProductSubmissions();
   const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
-  const products = artisan ? getProductsByArtisan(artisan.id) : [];
+  const products = user?.artisanId ? submissionsByArtisan(user.artisanId) : [];
 
+  const sellerMonthlySales = useMemo(() => {
+    const months = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date();
+      date.setUTCDate(1);
+      date.setUTCMonth(date.getUTCMonth() - (5 - index));
+      const key = date.toISOString().slice(0, 7);
+      return { key, month: date.toLocaleString("en", { month: "short", timeZone: "UTC" }), value: 0 };
+    });
+    const monthByKey = new Map(months.map((month) => [month.key, month]));
+    for (const order of sellerOrders) {
+      if (order.status === "cancelled") continue;
+      const month = monthByKey.get(order.date.slice(0, 7));
+      if (month) month.value += order.total;
+    }
+    return months.map(({ key, month, value }) => ({ key, month, value }));
+  }, [sellerOrders]);
   const grossRevenue = sellerMonthlySales.reduce((n, m) => n + m.value, 0);
-  const avgOrder = sellerOrders.length ? grossRevenue / sellerOrders.length : 0;
+  const ordersInPeriod = sellerOrders.filter((order) => order.status !== "cancelled" && order.date.slice(0, 7) >= (sellerMonthlySales[0]?.key ?? ""));
+  const avgOrder = ordersInPeriod.length ? grossRevenue / ordersInPeriod.length : 0;
   const fulfilled = sellerOrders.filter((o) => o.status === "shipped" || o.status === "delivered").length;
   const uniqueCustomers = new Set(sellerOrders.map((o) => o.customer)).size;
 
@@ -53,14 +75,27 @@ function Analytics() {
         <p className="eyebrow">Artisan intelligence · Updated with every order</p>
         <Button
           variant="outline"
-          onClick={() => toast({ title: "Demo only", description: "CSV / PDF export connects once the API is live." })}
+          onClick={() => {
+            downloadCsv(`heritage-loom-analytics-${todayISO()}.csv`, [[
+              ["Order", "Customer", "Product", "Date", "Status", "Revenue (Nu.)"],
+              ...sellerOrders.map((order) => [
+                order.number,
+                order.customer,
+                products.find((product) => product.id === order.productId)?.name ?? order.productId,
+                order.date,
+                order.status,
+                order.total,
+              ]),
+            ]]);
+            toast({ title: "Analytics exported", description: "Check your browser's downloads." });
+          }}
         >
-          <Download className="size-4" /> Export CSV / PDF
+          <Download className="size-4" /> Export CSV
         </Button>
       </div>
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Gross Revenue (6 mo)" value={formatNu(grossRevenue)} icon={<Receipt className="size-4" />} tone="primary" trend="+23% vs. prior period" />
+        <StatCard label="Gross Revenue (6 mo)" value={formatNu(grossRevenue)} icon={<Receipt className="size-4" />} tone="primary" />
         <StatCard label="Fulfilled Orders" value={String(fulfilled)} icon={<ShoppingBag className="size-4" />} trend={`of ${sellerOrders.length} total orders`} />
         <StatCard label="Avg. Order Value" value={formatNu(Math.round(avgOrder))} icon={<TrendingUp className="size-4" />} />
         <StatCard label="Customers Reached" value={String(uniqueCustomers)} icon={<Users className="size-4" />} />
