@@ -8,16 +8,17 @@ import { Select } from "@/components/ui/FormInput";
 import { useToast } from "@/context/ToastContext";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/api";
-import { getAllArtisans, getCategories, getRegions } from "@/services/catalog";
+import { getCategories, getRegions } from "@/services/catalog";
 import type { PublicArtisanSummary } from "@/types";
 import { ArtisanCard } from "./ArtisanCard";
 
 export function ArtisanDirectory() {
-  const staticArtisans = getAllArtisans();
   const regions = getRegions();
   const crafts = getCategories();
   const { toast } = useToast();
   const [backendArtisans, setBackendArtisans] = useState<PublicArtisanSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [region, setRegion] = useState("all");
   const [craft, setCraft] = useState("all");
 
@@ -26,28 +27,28 @@ export function ArtisanDirectory() {
     void apiRequest<{ artisans: PublicArtisanSummary[] }>("/api/catalog/artisans")
       .then(({ artisans: result }) => { if (active) setBackendArtisans(result); })
       .catch((error: unknown) => {
-        if (active) toast({
-          title: "Unable to load approved artisans",
-          description: error instanceof Error ? error.message : "Please try again.",
-          variant: "error",
-        });
-      });
+        if (active) {
+          const message = error instanceof Error ? error.message : "Please try again.";
+          setLoadError(message);
+          toast({
+            title: "Unable to load approved artisans",
+            description: message,
+            variant: "error",
+          });
+        }
+      })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [toast]);
 
-  const artisans = useMemo(() => {
-    const backendIds = new Set(backendArtisans.map((artisan) => artisan.id));
-    return [...backendArtisans, ...staticArtisans.filter((artisan) => !backendIds.has(artisan.id))];
-  }, [backendArtisans, staticArtisans]);
-
   const results = useMemo(
     () =>
-      artisans.filter(
+      backendArtisans.filter(
         (a) =>
           (region === "all" || a.region === region) &&
           (craft === "all" || a.craftTypes.some((artisanCraft) => artisanCraft === craft)),
       ),
-    [artisans, region, craft],
+    [backendArtisans, region, craft],
   );
 
   const reset = () => {
@@ -91,10 +92,12 @@ export function ArtisanDirectory() {
       </div>
 
       <p className="mt-6 text-sm text-muted" aria-live="polite">
-        Showing <span className="font-semibold text-text">{results.length}</span> of {artisans.length} artisans
+        {loading ? "Loading registered artisans…" : (
+          <>Showing <span className="font-semibold text-text">{results.length}</span> of {backendArtisans.length} artisans</>
+        )}
       </p>
 
-      {results.length ? (
+      {loading ? null : results.length ? (
         <ul className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {results.map((a) => (
             <li key={a.id} className="animate-fade-in">
@@ -106,9 +109,15 @@ export function ArtisanDirectory() {
         <EmptyState
           className="mt-6"
           icon={<UsersRound className="size-6" aria-hidden />}
-          title="No artisans match these filters"
-          description="Try another region or craft — new makers are joining Heritage Loom every month."
-          action={<Button onClick={reset}>Show all artisans</Button>}
+          title={loadError ? "Unable to load artisans" : backendArtisans.length ? "No artisans match these filters" : "No approved artisans yet"}
+          description={
+            loadError
+              ? loadError
+              : backendArtisans.length
+                ? "Try another region or craft."
+                : "Registered artisans will appear here after their applications are approved."
+          }
+          action={backendArtisans.length > 0 ? <Button onClick={reset}>Show all artisans</Button> : undefined}
         />
       )}
     </div>
