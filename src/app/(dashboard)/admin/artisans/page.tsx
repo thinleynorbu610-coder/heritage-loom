@@ -59,7 +59,7 @@ function ArtisanApprovals() {
     { key: "name", header: "Artisan", render: (a) => <span className="font-semibold">{a.name}</span> },
     { key: "location", header: "Location", render: (a) => a.location },
     { key: "craft", header: "Craft", hideOnMobile: true, render: (a) => a.craft },
-    { key: "date", header: "Application date", hideOnMobile: true, render: (a) => formatDate(a.appliedOn) },
+    { key: "date", header: "Application date", hideOnMobile: true, render: (a) => a.appliedOn ? formatDate(a.appliedOn) : "—" },
     { key: "status", header: "Status", render: (a) => <StatusBadge status={a.status} /> },
     {
       key: "actions",
@@ -91,7 +91,7 @@ function ArtisanApprovals() {
       <Modal open={!!viewing} onClose={() => setViewing(null)} title={viewing?.name ?? ""} description={`${viewing?.craft} · ${viewing?.location}`}>
         {viewing && (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted">Applied {formatDate(viewing.appliedOn)}</p>
+            <p className="text-sm text-muted">Applied {viewing.appliedOn ? formatDate(viewing.appliedOn) : "—"}</p>
             <p>{viewing.note}</p>
             {viewing.status === "pending" && (
               <div className="mt-4 flex gap-3">

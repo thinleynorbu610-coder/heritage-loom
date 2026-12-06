@@ -106,7 +106,7 @@ export function DashboardShell({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold text-white">{user.name}</span>
-              <span className="block truncate text-xs text-white/50 capitalize">{roleLabel}</span>
+              <span className="block truncate text-xs text-white/50 capitalize">{user.role}</span>
             </span>
           </div>
           <button

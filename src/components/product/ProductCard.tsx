@@ -106,8 +106,8 @@ export function ProductCard({ product, priority, className }: { product: Product
         </h3>
         {artisanName && (
           <p className="mt-1 text-sm text-muted">
-            by {artisan ? (
-              <Link href={`/artisans/${artisan.slug}`} className="font-semibold text-text hover:text-primary">
+            by {product.artisanId ? (
+              <Link href={`/artisans/${artisan?.slug ?? product.artisanId}`} className="font-semibold text-text hover:text-primary">
                 {artisanName}
               </Link>
             ) : <span className="font-semibold text-text">{artisanName}</span>}

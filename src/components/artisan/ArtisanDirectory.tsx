@@ -1,27 +1,51 @@
 "use client";
 
 import { UsersRound } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Select } from "@/components/ui/FormInput";
+import { useToast } from "@/context/ToastContext";
 import { cn } from "@/lib/utils";
+import { apiRequest } from "@/lib/api";
 import { getAllArtisans, getCategories, getRegions } from "@/services/catalog";
+import type { PublicArtisanSummary } from "@/types";
 import { ArtisanCard } from "./ArtisanCard";
 
 export function ArtisanDirectory() {
-  const artisans = getAllArtisans();
+  const staticArtisans = getAllArtisans();
   const regions = getRegions();
   const crafts = getCategories();
+  const { toast } = useToast();
+  const [backendArtisans, setBackendArtisans] = useState<PublicArtisanSummary[]>([]);
   const [region, setRegion] = useState("all");
   const [craft, setCraft] = useState("all");
+
+  useEffect(() => {
+    let active = true;
+    void apiRequest<{ artisans: PublicArtisanSummary[] }>("/api/catalog/artisans")
+      .then(({ artisans: result }) => { if (active) setBackendArtisans(result); })
+      .catch((error: unknown) => {
+        if (active) toast({
+          title: "Unable to load approved artisans",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      });
+    return () => { active = false; };
+  }, [toast]);
+
+  const artisans = useMemo(() => {
+    const backendIds = new Set(backendArtisans.map((artisan) => artisan.id));
+    return [...backendArtisans, ...staticArtisans.filter((artisan) => !backendIds.has(artisan.id))];
+  }, [backendArtisans, staticArtisans]);
 
   const results = useMemo(
     () =>
       artisans.filter(
         (a) =>
           (region === "all" || a.region === region) &&
-          (craft === "all" || a.craftTypes.includes(craft as (typeof a.craftTypes)[number])),
+          (craft === "all" || a.craftTypes.some((artisanCraft) => artisanCraft === craft)),
       ),
     [artisans, region, craft],
   );

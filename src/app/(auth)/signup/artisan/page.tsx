@@ -7,7 +7,7 @@ import { useState } from "react";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/Button";
 import { FormInput, Select, Textarea } from "@/components/ui/FormInput";
-import { dashboardPathFor, useAuth } from "@/context/AuthContext";
+import { useAuth } from "@/context/AuthContext";
 import { useToast } from "@/context/ToastContext";
 import { getCategories, getRegions } from "@/services/catalog";
 
@@ -70,11 +70,11 @@ export default function ArtisanSignupPage() {
           <CheckCircle2 className="mx-auto size-12 text-success" aria-hidden />
           <h2 className="mt-4 font-serif text-2xl font-semibold">We&apos;ll be in touch soon</h2>
           <p className="mt-2 text-muted">
-            Our team reviews new artisan applications within a few working days. You can explore your seller dashboard
-            now — your account will show as pending review.
+            Our team reviews new artisan applications within a few working days. You can sign in and access your seller
+            dashboard after your application is approved.
           </p>
-          <Button size="lg" className="mt-6" onClick={() => router.push(dashboardPathFor("artisan"))}>
-            Go to seller dashboard
+          <Button size="lg" className="mt-6" onClick={() => router.push("/login")}>
+            Return to login
           </Button>
         </div>
       </AuthShell>

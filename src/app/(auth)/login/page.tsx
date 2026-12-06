@@ -21,7 +21,17 @@ function LoginForm() {
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [loading, setLoading] = useState(false);
 
-  const redirect = (role: UserRole) => router.push(params.get("next") || dashboardPathFor(role));
+  const redirect = (role: UserRole) => {
+    const next = params.get("next");
+    const internalPath = next?.startsWith("/") && !next.startsWith("//") ? next : null;
+    const requiresAdmin = internalPath === "/admin" || internalPath?.startsWith("/admin/");
+    const requiresArtisan = internalPath === "/seller" || internalPath?.startsWith("/seller/");
+    const requiresCustomer = internalPath === "/account" || internalPath?.startsWith("/account/");
+    const roleMatches = (!requiresAdmin || role === "admin") &&
+      (!requiresArtisan || role === "artisan") &&
+      (!requiresCustomer || role === "customer");
+    router.push(internalPath && roleMatches ? internalPath : dashboardPathFor(role));
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,7 +56,7 @@ function LoginForm() {
     }
   };
 
-  const quickLogin = async (role: UserRole) => {
+  const quickLogin = async (role: Exclude<UserRole, "artisan">) => {
     setLoading(true);
     try {
       const user = await loginAs(role);
@@ -104,11 +114,7 @@ function LoginForm() {
           <button type="button" onClick={() => quickLogin("customer")} className="font-semibold underline underline-offset-2">
             Customer
           </button>
-          ,{" "}
-          <button type="button" onClick={() => quickLogin("artisan")} className="font-semibold underline underline-offset-2">
-            Artisan
-          </button>
-          ,           or{" "}
+          {" "}or{" "}
           <button type="button" onClick={() => quickLogin("admin")} className="font-semibold underline underline-offset-2">
             Admin
           </button>

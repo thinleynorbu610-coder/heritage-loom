@@ -1,13 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo } from "react";
-import { apiRequest, setApiToken } from "@/lib/api";
-import { createPersistentStore, useIsClient, useStore } from "@/lib/persistent-store";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { apiRequest, ApiError, getApiToken, setApiToken } from "@/lib/api";
+import { createPersistentStore, useStore } from "@/lib/persistent-store";
+import { useToast } from "@/context/ToastContext";
 import type { SessionUser, UserRole } from "@/types";
 
-export const DEMO_ACCOUNTS: Record<UserRole, SessionUser> = {
+export const DEMO_ACCOUNTS: Record<Exclude<UserRole, "artisan">, SessionUser> = {
   customer: { id: "usr-1", name: "Tenzin Norbu", email: "tenzin@example.bt", phone: "17 12 34 56", role: "customer" },
-  artisan: { id: "usr-3", name: "Pema Choden", email: "pema@example.bt", phone: "17 55 66 77", role: "artisan", artisanId: "art-001" },
   admin: { id: "usr-7", name: "Admin Team", email: "admin@heritageloom.bt", role: "admin" },
 };
 
@@ -16,7 +16,7 @@ const sessionStore = createPersistentStore<SessionUser | null>("hl.session", nul
 interface AuthContextValue {
   user: SessionUser | null;
   ready: boolean;
-  loginAs: (role: UserRole) => Promise<SessionUser>;
+  loginAs: (role: Exclude<UserRole, "artisan">) => Promise<SessionUser>;
   loginWithEmail: (email: string, password: string) => Promise<SessionUser>;
   register: (input: {
     name: string;
@@ -34,9 +34,60 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const user = useStore(sessionStore);
-  const ready = useIsClient();
+  const { toast } = useToast();
+  const [ready, setReady] = useState(false);
 
-  const loginAs = useCallback(async (role: UserRole) => {
+  useEffect(() => {
+    sessionStore.get();
+    let active = true;
+    let requestId = 0;
+
+    const restoreSession = async () => {
+      const currentRequestId = ++requestId;
+      const token = getApiToken();
+      setReady(false);
+
+      if (!token) {
+        sessionStore.set(null);
+        if (active && currentRequestId === requestId) setReady(true);
+        return;
+      }
+
+      try {
+        const { user: currentUser } = await apiRequest<{ user: SessionUser }>("/api/auth/me");
+        if (active && currentRequestId === requestId && getApiToken() === token) {
+          sessionStore.set(currentUser);
+        }
+      } catch (error: unknown) {
+        if (!active || currentRequestId !== requestId || getApiToken() !== token) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setApiToken(null);
+          sessionStore.set(null);
+          return;
+        }
+        toast({
+          title: "Unable to restore login session",
+          description: error instanceof Error ? error.message : "Please try again.",
+          variant: "error",
+        });
+      } finally {
+        if (active && currentRequestId === requestId) setReady(true);
+      }
+    };
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "hl.api.token") void restoreSession();
+    };
+
+    void restoreSession();
+    window.addEventListener("storage", onStorage);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [toast]);
+
+  const loginAs = useCallback(async (role: Exclude<UserRole, "artisan">) => {
     const { user, token } = await apiRequest<{ user: SessionUser; token: string }>("/api/auth/login-role", {
       method: "POST",
       body: JSON.stringify({ role }),
@@ -61,12 +112,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = useCallback<AuthContextValue["register"]>(async (input) => {
     setApiToken(null);
     sessionStore.set(null);
-    const { user, token } = await apiRequest<{ user: SessionUser; token: string }>("/api/auth/register", {
+    const { user, token } = await apiRequest<{ user: SessionUser; token?: string }>("/api/auth/register", {
       method: "POST",
       body: JSON.stringify(input),
     });
-    setApiToken(token);
-    sessionStore.set(user);
+    if (token) {
+      setApiToken(token);
+      sessionStore.set(user);
+    }
     return user;
   }, []);
 

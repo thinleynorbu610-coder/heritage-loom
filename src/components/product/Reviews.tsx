@@ -69,15 +69,16 @@ export function Reviews({
       return;
     }
     try {
-      await apiRequest("/api/reviews", {
+      const { review } = await apiRequest<{ review: Review }>("/api/reviews", {
         method: "POST",
         body: JSON.stringify({ productId, rating: stars, title, body }),
       });
+      setItems((current) => [review, ...current.filter((item) => item.id !== review.id)]);
       setOpen(false);
       setStars(0);
       setTitle("");
       setBody("");
-      toast({ title: "Thank you for your review", description: "It will appear after moderation." });
+      toast({ title: "Thank you for your review", description: "Your review is now visible." });
     } catch (error) {
       toast({
         title: "Unable to submit review",

@@ -65,7 +65,8 @@ export function Header() {
   const pathname = usePathname();
   const { count, open: openCart } = useCart();
   const { ids } = useWishlist();
-  const { user, logout } = useAuth();
+  const { user, ready: authReady, logout } = useAuth();
+  const activeUser = authReady ? user : null;
   const router = useRouter();
   const isClient = useIsClient();
   const [scrolled, setScrolled] = useState(false);
@@ -78,11 +79,12 @@ export function Header() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const isActive = (href: string) =>
+    href === "/" || href === "/account" ? pathname === href : pathname.startsWith(href);
   const cartCount = isClient ? count : 0;
   const wishCount = isClient ? ids.length : 0;
-  const accountHref = user ? "/account/profile" : "/login";
-  const accountLabel = isClient && user ? user.name.split(" ")[0] : "Login";
+  const accountHref = activeUser ? "/account/profile" : "/login";
+  const accountLabel = isClient && activeUser ? activeUser.name.split(" ")[0] : "Login";
 
   return (
     <>
@@ -105,7 +107,7 @@ export function Header() {
       >
         <div className="container-page flex h-[var(--header-h)] items-center gap-4">
           {/* Mobile: menu */}
-          {user && <button
+          {activeUser && <button
             type="button"
             onClick={() => setMenuOpen(true)}
             className="-ml-2 flex flex-col items-center gap-0.5 rounded-md p-2 text-text lg:hidden"
@@ -119,7 +121,7 @@ export function Header() {
           <Logo className="mx-auto lg:mx-0" />
 
           <nav aria-label="Main" className="ml-8 hidden flex-1 items-center gap-1 lg:flex">
-            {(user ? [{ label: "Home", href: "/" }, ...mainNav.filter((item) => !["Home", "Our Story", "Categories"].includes(item.label)), { label: "Overview", href: "/account" }, { label: "My Orders", href: "/account/orders" }] : mainNav.filter((item) => ["Home", "Our Story"].includes(item.label))).map((item) =>
+            {(activeUser ? [{ label: "Home", href: "/" }, ...mainNav.filter((item) => !["Home", "Our Story", "Categories"].includes(item.label)), { label: "Overview", href: "/account" }, { label: "My Orders", href: "/account/orders" }] : mainNav.filter((item) => ["Home", "Our Story"].includes(item.label))).map((item) =>
               item.label === "Categories" ? (
                 <div key={item.href} className="group/cat relative">
                   <Link
@@ -172,7 +174,7 @@ export function Header() {
           </nav>
 
           <div className="flex items-center gap-0.5 lg:ml-auto">
-            {user && <>
+            {activeUser && <>
               <HeaderAction label="Search" icon={<Search className="size-5" aria-hidden />} onClick={() => setSearchOpen(true)} className="hidden sm:flex" />
               <HeaderAction label="Wishlist" icon={<Heart className="size-5" aria-hidden />} count={wishCount} href="/wishlist" className="hidden sm:flex" />
               <div className="group/profile relative hidden lg:block">
@@ -186,7 +188,7 @@ export function Header() {
               </div>
               <HeaderAction label="Cart" icon={<ShoppingBag className="size-5" aria-hidden />} count={cartCount} onClick={openCart} className="-mr-2 lg:mr-0" />
             </>}
-            {!user && <>
+            {!activeUser && <>
               <HeaderAction label="Login" icon={<User className="size-5" aria-hidden />} href="/login" />
               <HeaderAction label="Register" icon={<User className="size-5" aria-hidden />} href="/signup" className="-mr-2 lg:mr-0" />
             </>}

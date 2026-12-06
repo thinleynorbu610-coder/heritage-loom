@@ -1,8 +1,8 @@
 "use client";
 
 import { LogIn } from "lucide-react";
-import { usePathname } from "next/navigation";
-import { LinkButton } from "@/components/ui/Button";
+import { usePathname, useRouter } from "next/navigation";
+import { Button, LinkButton } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/LoadingSkeleton";
 import { useAuth } from "@/context/AuthContext";
 import type { UserRole } from "@/types";
@@ -13,8 +13,9 @@ import type { UserRole } from "@/types";
  * demonstrable without a hard bounce.
  */
 export function RequireRole({ role, children }: { role: UserRole; children: React.ReactNode }) {
-  const { user, ready } = useAuth();
+  const { user, ready, logout } = useAuth();
   const pathname = usePathname();
+  const router = useRouter();
 
   if (!ready) {
     return (
@@ -25,7 +26,8 @@ export function RequireRole({ role, children }: { role: UserRole; children: Reac
     );
   }
 
-  if (!user || user.role !== role) {
+  const roleAllowed = user?.role === role && (role !== "artisan" || user.artisanVerified === true);
+  if (!roleAllowed) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center rounded-2xl border border-dashed border-border-strong bg-surface p-10 text-center">
         <span className="flex size-14 items-center justify-center rounded-full bg-primary-soft text-primary">
@@ -35,13 +37,27 @@ export function RequireRole({ role, children }: { role: UserRole; children: Reac
           {user ? "This dashboard isn't available for your account" : "Please log in to continue"}
         </h1>
         <p className="mt-2 max-w-md text-muted">
-          {user
-            ? `You're logged in as a ${user.role}. Switch accounts from the login page to view this dashboard.`
+          {user?.role === "artisan" && !user.artisanVerified
+            ? "Your artisan application must be approved before you can access this dashboard."
+            : user
+            ? `You're logged in as ${user.role === "artisan" ? "an artisan" : `a ${user.role}`}. This page requires ${role === "artisan" ? "an artisan" : `a ${role}`} access.`
             : "Log in to view this page. In this demo, you can try any of the three account roles."}
         </p>
-        <LinkButton href={`/login?next=${encodeURIComponent(pathname)}`} className="mt-6">
-          Go to login
-        </LinkButton>
+        {user ? (
+          <Button
+            className="mt-6"
+            onClick={() => {
+              logout();
+              router.push(`/login?next=${encodeURIComponent(pathname)}`);
+            }}
+          >
+            Switch account
+          </Button>
+        ) : (
+          <LinkButton href={`/login?next=${encodeURIComponent(pathname)}`} className="mt-6">
+            Go to login
+          </LinkButton>
+        )}
       </div>
     );
   }

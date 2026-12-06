@@ -287,6 +287,9 @@ function OrderDetailDrawer({
           <div>
             <p className="eyebrow">Customer</p>
             <p className="mt-1 font-semibold">{order.customer}</p>
+            {order.recipient && order.recipient !== order.customer && (
+              <p className="mt-1 text-sm text-muted">Delivery recipient: {order.recipient}</p>
+            )}
             <p className="text-sm text-muted">{order.dzongkhag}</p>
           </div>
 

@@ -21,7 +21,8 @@ export function MobileNavigation({
   onSearch: () => void;
 }) {
   const pathname = usePathname();
-  const { user, logout } = useAuth();
+  const { user, ready, logout } = useAuth();
+  const activeUser = ready ? user : null;
   const { ids } = useWishlist();
 
   const linkCls = (href: string) =>
@@ -77,12 +78,12 @@ export function MobileNavigation({
         <ul className="flex flex-col gap-1 text-[0.95rem] font-semibold">
           <li>
             <Link
-              href={user ? dashboardPathFor(user.role) : "/login"}
+              href={activeUser ? dashboardPathFor(activeUser.role) : "/login"}
               onClick={onClose}
               className="flex items-center gap-3 rounded-lg px-4 py-3 hover:bg-surface-muted"
             >
               <User className="size-5 text-muted" aria-hidden />
-              {user ? `My account (${user.name.split(" ")[0]})` : "Login or create account"}
+              {activeUser ? `My account (${activeUser.name.split(" ")[0]})` : "Login or create account"}
             </Link>
           </li>
           <li>
@@ -103,7 +104,7 @@ export function MobileNavigation({
               Sell on Heritage Loom
             </Link>
           </li>
-          {user && (
+          {activeUser && (
             <li>
               <button
                 type="button"

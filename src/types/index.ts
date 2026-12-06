@@ -72,6 +72,25 @@ export interface Artisan {
   rating: number;
 }
 
+export interface PublicArtisanSummary {
+  id: ID;
+  slug: string;
+  name: string;
+  region: string;
+  village: string;
+  specialty: string;
+  craftTypes: string[];
+  portrait: string;
+  shortIntro: string;
+  verified: boolean;
+  productCount: number;
+}
+
+export interface PublicArtisanProfile extends PublicArtisanSummary {
+  story: string;
+  joined: string;
+}
+
 export interface ProductImage {
   src: string;
   alt: string;

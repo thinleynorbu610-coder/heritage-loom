@@ -23,7 +23,6 @@ let db;
 
 const demoAccounts = {
   customer: { id: "usr-1", name: "Tenzin Norbu", email: "tenzin@example.bt", phone: "17 12 34 56", role: "customer" },
-  artisan: { id: "usr-3", name: "Pema Choden", email: "pema@example.bt", phone: "17 55 66 77", role: "artisan", artisanId: "art-001" },
   admin: { id: "usr-7", name: "Admin Team", email: "admin@heritageloom.bt", role: "admin" },
 };
 
@@ -43,6 +42,9 @@ async function auth(req, res, next) {
   }
   req.user = await db.collection("users").findOne({ id: payload.sub });
   if (!req.user) return res.status(401).json({ error: "Session user not found" });
+  if (req.user.role === "artisan" && req.user.artisanApplication?.status !== "approved") {
+    return res.status(403).json({ error: "Your artisan application must be approved before you can sign in" });
+  }
   next();
 }
 
@@ -99,6 +101,13 @@ app.post("/api/auth/login", async (req, res) => {
   if (!record?.passwordHash || !(await bcrypt.compare(password, record.passwordHash))) {
     return res.status(401).json({ error: "Invalid email or password" });
   }
+  if (record.role === "artisan" && record.artisanApplication?.status !== "approved") {
+    return res.status(403).json({
+      error: record.artisanApplication?.status === "rejected"
+        ? "Your artisan application was not approved"
+        : "Your artisan application is awaiting admin approval",
+    });
+  }
   const { _id, passwordHash, ...user } = record;
   res.json({ user, token: tokenFor(user) });
 });
@@ -115,6 +124,16 @@ app.post("/api/auth/register", async (req, res) => {
   if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters" });
   if (!["customer", "artisan"].includes(role)) {
     return res.status(400).json({ error: "Invalid account role" });
+  }
+  if (role === "artisan" &&
+      (!artisanApplication ||
+        typeof artisanApplication.region !== "string" ||
+        !artisanApplication.region.trim() ||
+        typeof artisanApplication.craft !== "string" ||
+        !artisanApplication.craft.trim() ||
+        typeof artisanApplication.about !== "string" ||
+        artisanApplication.about.trim().length < 20)) {
+    return res.status(400).json({ error: "Complete the artisan application before submitting" });
   }
   const user = {
     id: `usr-${randomUUID()}`,
@@ -144,6 +163,9 @@ app.post("/api/auth/register", async (req, res) => {
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ error: "An account with this email already exists" });
     throw error;
+  }
+  if (role === "artisan") {
+    return res.status(201).json({ user, pendingApproval: true });
   }
   res.status(201).json({ user, token: tokenFor(user) });
 });
@@ -273,7 +295,8 @@ app.get("/api/seller/orders", auth, requireRole("artisan"), async (req, res) => 
         id: `${order.id}:${line.productId}`,
         orderId: order.id,
         number: order.number,
-        customer: order.customerName,
+        customer: customer?.name || order.customerName,
+        recipient: order.address?.fullName || order.customerName,
         customerEmail: customer?.email || "",
         productId: line.productId,
         quantity: line.quantity,
@@ -422,6 +445,84 @@ app.delete("/api/submissions/:productId", auth, requireRole("artisan"), async (r
   res.status(204).end();
 });
 
+app.get("/api/catalog/artisans", async (_req, res) => {
+  const users = await collection("users")
+    .find({ role: "artisan", "artisanApplication.status": "approved" })
+    .project({ _id: 0, artisanId: 1, name: 1, artisanApplication: 1, artisanVerified: 1 })
+    .sort({ createdAt: -1 })
+    .toArray();
+  const artisanIds = users.map((user) => user.artisanId).filter(Boolean);
+  if (!artisanIds.length) return res.json({ artisans: [] });
+
+  const [profiles, activeProducts] = await Promise.all([
+    collection("artisanProfiles").find({ artisanId: { $in: artisanIds } }).project({ _id: 0, artisanId: 1, name: 1, specialty: 1, region: 1, village: 1, story: 1 }).toArray(),
+    collection("submissions").find({ artisanId: { $in: artisanIds }, status: "active" }).project({ artisanId: 1 }).toArray(),
+  ]);
+  const profilesById = new Map(profiles.map((profile) => [profile.artisanId, profile]));
+  const productCounts = new Map();
+  for (const product of activeProducts) {
+    productCounts.set(product.artisanId, (productCounts.get(product.artisanId) || 0) + 1);
+  }
+  res.json({
+    artisans: users.map((user) => {
+      const profile = profilesById.get(user.artisanId);
+      const application = user.artisanApplication || {};
+      const story = profile?.story || application.about || "";
+      return {
+        id: user.artisanId,
+        slug: user.artisanId,
+        name: profile?.name || user.name,
+        region: profile?.region || application.region || "",
+        village: profile?.village || "",
+        specialty: profile?.specialty || application.craft || "Artisan",
+        craftTypes: application.craft ? [application.craft] : [],
+        portrait: "",
+        shortIntro: story,
+        verified: Boolean(user.artisanVerified),
+        productCount: productCounts.get(user.artisanId) || 0,
+      };
+    }),
+  });
+});
+
+app.get("/api/catalog/artisans/:artisanId", async (req, res) => {
+  const user = await collection("users").findOne(
+    { artisanId: req.params.artisanId, role: "artisan", "artisanApplication.status": "approved" },
+    { projection: { _id: 0, artisanId: 1, name: 1, artisanApplication: 1, artisanVerified: 1, createdAt: 1 } },
+  );
+  if (!user) return res.status(404).json({ error: "Artisan profile not found" });
+
+  const [profile, products] = await Promise.all([
+    collection("artisanProfiles").findOne({ artisanId: user.artisanId }, { projection: { _id: 0, artisanId: 0 } }),
+    collection("submissions").find({ artisanId: user.artisanId, status: "active" }, { projection: { _id: 0 } }).sort({ createdAt: -1 }).toArray(),
+  ]);
+  const application = user.artisanApplication || {};
+  const name = profile?.name || user.name;
+  const story = profile?.story || application.about || "";
+  res.json({
+    artisan: {
+      id: user.artisanId,
+      slug: user.artisanId,
+      name,
+      region: profile?.region || application.region || "",
+      village: profile?.village || "",
+      specialty: profile?.specialty || application.craft || "Artisan",
+      craftTypes: application.craft ? [application.craft] : [],
+      portrait: profile?.photo || "",
+      shortIntro: story,
+      story,
+      verified: Boolean(user.artisanVerified),
+      joined: user.createdAt?.slice(0, 10) || "",
+      productCount: products.length,
+    },
+    products: products.map((product) => ({
+      ...product,
+      artisanName: name,
+      artisanVerified: Boolean(user.artisanVerified),
+    })),
+  });
+});
+
 app.get("/api/catalog/products", async (_req, res) => {
   const products = await collection("submissions").find({ status: "active" }).project({ _id: 0 }).sort({ createdAt: -1 }).toArray();
   const artisanIds = [...new Set(products.map((product) => product.artisanId))];
@@ -463,7 +564,7 @@ app.get("/api/seller/reviews", auth, requireRole("artisan"), async (req, res) =>
   const products = await collection("submissions").find({ artisanId: req.user.artisanId }).project({ id: 1 }).toArray();
   const productIds = products.map((product) => product.id);
   const reviews = productIds.length
-    ? await collection("reviews").find({ productId: { $in: productIds }, status: "approved" }).sort({ date: -1 }).toArray()
+    ? await collection("reviews").find({ productId: { $in: productIds }, status: { $in: ["pending", "approved"] } }).sort({ date: -1 }).toArray()
     : [];
   res.json({ reviews });
 });
@@ -474,7 +575,7 @@ app.patch("/api/seller/reviews/:reviewId/reply", auth, requireRole("artisan"), a
   const products = await collection("submissions").find({ artisanId: req.user.artisanId }).project({ id: 1 }).toArray();
   const productIds = products.map((product) => product.id);
   const result = await collection("reviews").updateOne(
-    { id: req.params.reviewId, productId: { $in: productIds }, status: "approved" },
+    { id: req.params.reviewId, productId: { $in: productIds }, status: { $in: ["pending", "approved"] } },
     { $set: { sellerReply: reply, sellerRepliedAt: new Date().toISOString() } },
   );
   if (!result.matchedCount) return res.status(404).json({ error: "Review not found for this storefront" });
@@ -507,7 +608,7 @@ app.get("/api/reviews", async (req, res) => {
   if (typeof req.query.productId !== "string") return res.status(400).json({ error: "Product id is required" });
   const reviews = await collection("reviews").find({
     productId: req.query.productId,
-    status: "approved",
+    status: { $in: ["pending", "approved"] },
   }).sort({ date: -1 }).toArray();
   res.json({ reviews });
 });
@@ -530,7 +631,7 @@ app.post("/api/reviews", auth, requireRole("customer"), async (req, res) => {
     date: new Date().toISOString().slice(0, 10),
     verifiedPurchase: false,
     authorId: req.user.id,
-    status: "pending",
+    status: "approved",
   };
   await collection("reviews").insertOne(review);
   res.status(201).json({ review });
@@ -562,7 +663,7 @@ app.delete("/api/admin/reviews/:reviewId", auth, requireRole("admin"), async (re
 });
 
 app.get("/api/admin/users", auth, requireRole("admin"), async (_req, res) => {
-  const users = await collection("users").find({}).project({ passwordHash: 0 }).sort({ createdAt: -1 }).toArray();
+  const users = await collection("users").find({ role: { $ne: "admin" } }).project({ passwordHash: 0 }).sort({ createdAt: -1 }).toArray();
   const mapped = await Promise.all(users.map(async (user) => ({
     id: user.id,
     name: user.name,
@@ -682,18 +783,46 @@ app.put("/api/addresses", auth, async (req, res) => {
 
 app.get("/api/seller/profile", auth, async (req, res) => {
   if (req.user.role !== "artisan") return res.status(403).json({ error: "Artisan access required" });
-  const profile = await collection("artisanProfiles").findOne({ artisanId: req.user.artisanId });
-  res.json({ profile: profile || null });
+  const profile = await collection("artisanProfiles").findOne(
+    { artisanId: req.user.artisanId },
+    { projection: { _id: 0, artisanId: 0 } },
+  );
+  const application = req.user.artisanApplication || {};
+  res.json({
+    profile: {
+      name: profile?.name || req.user.name,
+      specialty: profile?.specialty || application.craft || "",
+      region: profile?.region || application.region || "",
+      village: profile?.village || "",
+      story: profile?.story || application.about || "",
+      photo: profile?.photo || null,
+    },
+  });
 });
 
 app.put("/api/seller/profile", auth, async (req, res) => {
   if (req.user.role !== "artisan") return res.status(403).json({ error: "Artisan access required" });
-  await collection("artisanProfiles").updateOne(
-    { artisanId: req.user.artisanId },
-    { $set: { artisanId: req.user.artisanId, ...req.body } },
-    { upsert: true },
-  );
-  res.json({ profile: { artisanId: req.user.artisanId, ...req.body } });
+  const { name, specialty, region, village, story, photo } = req.body || {};
+  if (typeof name !== "string" || name.trim().length < 2 || name.trim().length > 80 ||
+      typeof specialty !== "string" || specialty.trim().length < 2 || specialty.trim().length > 120 ||
+      typeof region !== "string" || !region.trim() || region.length > 64 ||
+      typeof village !== "string" || village.length > 120 ||
+      typeof story !== "string" || story.length > 4000 ||
+      !(photo === null || (typeof photo === "string" && photo.length <= 4 * 1024 * 1024 &&
+        /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo)))) {
+    return res.status(400).json({ error: "Provide valid profile details and a compressed JPEG photo" });
+  }
+  const profile = {
+    artisanId: req.user.artisanId,
+    name: name.trim(),
+    specialty: specialty.trim(),
+    region: region.trim(),
+    village: village.trim(),
+    story: story.trim(),
+    photo,
+  };
+  await collection("artisanProfiles").updateOne({ artisanId: req.user.artisanId }, { $set: profile }, { upsert: true });
+  res.json({ profile: { name: profile.name, specialty: profile.specialty, region: profile.region, village: profile.village, story: profile.story, photo: profile.photo } });
 });
 
 app.use((err, _req, res, _next) => {

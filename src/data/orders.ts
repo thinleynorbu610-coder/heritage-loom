@@ -81,6 +81,7 @@ export interface SellerOrder {
   number: string;
   customer: string;
   customerEmail: string;
+  recipient?: string;
   productId: string;
   quantity: number;
   total: number;

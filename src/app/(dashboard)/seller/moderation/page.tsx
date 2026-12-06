@@ -17,6 +17,7 @@ import type { Product, Review } from "@/types";
 
 const TABS = ["listings", "feedback", "certifications", "disputes"] as const;
 type Tab = (typeof TABS)[number];
+type SellerReview = Review & { status: "pending" | "approved"; sellerReply?: string; product: Product };
 const TAB_LABELS: Record<Tab, string> = {
   listings: "Listing Quality & Compliance",
   feedback: "Customer Feedback",
@@ -39,7 +40,7 @@ function ModerationCenter() {
   const { toast } = useToast();
   const artisan = user?.artisanId ? getArtisanById(user.artisanId) : undefined;
   const [products, setProducts] = useState<Product[]>([]);
-  const [reviews, setReviews] = useState<(Review & { sellerReply?: string; product: Product })[]>([]);
+  const [reviews, setReviews] = useState<SellerReview[]>([]);
   const [acknowledged, setAcknowledged] = useState(false);
   const [certificationRequested, setCertificationRequested] = useState(false);
   const [verified, setVerified] = useState(Boolean(user?.artisanVerified || artisan?.verified));
@@ -51,7 +52,7 @@ function ModerationCenter() {
     let active = true;
     Promise.all([
       apiRequest<{ submissions: Product[] }>("/api/submissions"),
-      apiRequest<{ reviews: (Review & { sellerReply?: string })[] }>("/api/seller/reviews"),
+      apiRequest<{ reviews: (Review & { status: "pending" | "approved"; sellerReply?: string })[] }>("/api/seller/reviews"),
       apiRequest<{ policyAcknowledgedAt: string | null; certificationRequestedAt: string | null; artisanVerified: boolean }>("/api/seller/moderation"),
     ])
       .then(([submissionResult, reviewResult, moderation]) => {
@@ -59,7 +60,7 @@ function ModerationCenter() {
         const sellerProducts = submissionResult.submissions;
         setProducts(sellerProducts);
         const productById = new Map(sellerProducts.map((product) => [product.id, product]));
-        setReviews(reviewResult.reviews.flatMap((review) => {
+        setReviews(reviewResult.reviews.flatMap((review): SellerReview[] => {
           const product = productById.get(review.productId);
           return product ? [{ ...review, product }] : [];
         }));
@@ -78,7 +79,7 @@ function ModerationCenter() {
   }, [toast]);
 
   const activeListings = products.filter((p) => p.status === "active").length;
-  const flagged = reviews.filter((r) => r.rating <= 3);
+  const flagged = reviews.filter((r) => r.rating <= 3 && !r.sellerReply);
   const avgRating = reviews.length ? reviews.reduce((n, r) => n + r.rating, 0) / reviews.length : 0;
   const healthScore = Math.max(0, Math.min(100, 100 - flagged.length * 6 - (verified ? 0 : 15)));
 
@@ -192,7 +193,7 @@ function ModerationCenter() {
             }`}
           >
             {TAB_LABELS[t]}
-            {t === "feedback" && flagged.length > 0 && <span className="ml-1.5 text-danger">({flagged.length})</span>}
+            {t === "feedback" && reviews.length > 0 && <span className="ml-1.5">({reviews.length})</span>}
           </button>
         ))}
       </div>
@@ -234,7 +235,7 @@ function ModerationCenter() {
         {tab === "feedback" && (
           <div className="rounded-xl border border-border bg-surface">
             {reviews.length === 0 ? (
-              <p className="p-8 text-center text-muted">No customer reviews yet.</p>
+              <p className="p-8 text-center text-muted">No customer reviews yet. Reviews will appear here after a customer reviews one of your products.</p>
             ) : (
               <ul className="divide-y divide-border">
                 {reviews.map((r) => (
@@ -317,7 +318,7 @@ export default function SellerModerationPage() {
     try {
       const [submissionResult, reviewResult] = await Promise.all([
         apiRequest<{ submissions: Product[] }>("/api/submissions"),
-        apiRequest<{ reviews: (Review & { sellerReply?: string })[] }>("/api/seller/reviews"),
+        apiRequest<{ reviews: (Review & { status: "pending" | "approved"; sellerReply?: string })[] }>("/api/seller/reviews"),
       ]);
       downloadCsv(`heritage-loom-compliance-${todayISO()}.csv`, [
         [

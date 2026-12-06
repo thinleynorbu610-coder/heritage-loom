@@ -1,6 +1,6 @@
 import { BadgeCheck, CalendarDays, Hammer, MapPin, MessageCircle, PackageOpen, Star } from "lucide-react";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { BackendArtisanProfile } from "@/components/artisan/BackendArtisanProfile";
 import { ProductGrid } from "@/components/product/ProductCard";
 import { Badge } from "@/components/ui/Badge";
 import { LinkButton } from "@/components/ui/Button";
@@ -19,13 +19,13 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: PageProps<"/artisans/[slug]">): Promise<Metadata> {
   const { slug } = await params;
   const a = getArtisanBySlug(slug);
-  return a ? { title: `${a.name} — ${a.specialty}`, description: a.shortIntro } : { title: "Artisan not found" };
+  return a ? { title: `${a.name} — ${a.specialty}`, description: a.shortIntro } : { title: "Artisan profile — Heritage Loom" };
 }
 
 export default async function ArtisanProfilePage({ params }: PageProps<"/artisans/[slug]">) {
   const { slug } = await params;
   const artisan = getArtisanBySlug(slug);
-  if (!artisan) notFound();
+  if (!artisan) return <BackendArtisanProfile artisanId={slug} />;
   const region = getRegion(artisan.region)!;
   const products = getProductsByArtisan(artisan.id);
   const first = artisan.name.split(" ")[0];

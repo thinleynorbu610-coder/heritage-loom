@@ -3,19 +3,24 @@ import Link from "next/link";
 import { SmartImage } from "@/components/ui/SmartImage";
 import { cn, pluralize } from "@/lib/utils";
 import { getArtisanProductCount, getRegion } from "@/services/catalog";
-import type { Artisan } from "@/types";
+import type { Artisan, PublicArtisanSummary } from "@/types";
+
+type ArtisanCardData = Pick<Artisan, "id" | "slug" | "name" | "specialty" | "portrait" | "shortIntro" | "verified"> &
+  { region: string; village?: string } &
+  Partial<Pick<Artisan, "yearsOfExperience" | "story">> &
+  Partial<Pick<PublicArtisanSummary, "productCount">>;
 
 export function ArtisanCard({
   artisan,
   variant = "grid",
   className,
 }: {
-  artisan: Artisan;
+  artisan: ArtisanCardData;
   variant?: "grid" | "spotlight";
   className?: string;
 }) {
   const region = getRegion(artisan.region);
-  const count = getArtisanProductCount(artisan.id);
+  const count = artisan.productCount ?? getArtisanProductCount(artisan.id);
   const href = `/artisans/${artisan.slug}`;
 
   if (variant === "spotlight") {
@@ -48,10 +53,10 @@ export function ArtisanCard({
             </div>
             <div>
               <dt className="text-xs text-muted">Experience</dt>
-              <dd className="font-semibold">{artisan.yearsOfExperience} years</dd>
+              <dd className="font-semibold">{artisan.yearsOfExperience ?? 0} years</dd>
             </div>
           </dl>
-          <p className="mt-4 line-clamp-3 flex-1 text-[0.95rem] leading-relaxed text-muted">{artisan.story}</p>
+          <p className="mt-4 line-clamp-3 flex-1 text-[0.95rem] leading-relaxed text-muted">{artisan.story ?? artisan.shortIntro}</p>
           <Link
             href={href}
             className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-primary after:absolute after:inset-0"

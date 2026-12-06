@@ -36,7 +36,7 @@ function UsersTable() {
     { key: "name", header: "Name", render: (u) => <span className="font-semibold">{u.name}</span> },
     { key: "email", header: "Email", hideOnMobile: true, render: (u) => u.email },
     { key: "role", header: "Role", render: (u) => <Badge tone={u.role === "admin" ? "dark" : u.role === "artisan" ? "gold" : "neutral"}>{u.role}</Badge> },
-    { key: "joined", header: "Joined", hideOnMobile: true, render: (u) => formatDate(u.joined) },
+    { key: "joined", header: "Joined", hideOnMobile: true, render: (u) => u.joined ? formatDate(u.joined) : "—" },
     { key: "orders", header: "Orders", render: (u) => u.orders },
     { key: "status", header: "Status", render: (u) => <StatusBadge status={u.status} /> },
   ];
@@ -52,7 +52,6 @@ function UsersTable() {
             { value: "all", label: "All roles" },
             { value: "customer", label: "Customers" },
             { value: "artisan", label: "Artisans" },
-            { value: "admin", label: "Admins" },
           ]}
         />
       </div>
@@ -64,7 +63,7 @@ function UsersTable() {
 export default function AdminUsersPage() {
   return (
     <RequireRole role="admin">
-      <DashboardHeader title="Users" description="All accounts on Heritage Loom." />
+      <DashboardHeader title="Users" description="Customer and artisan accounts on Heritage Loom." />
       <UsersTable />
     </RequireRole>
   );
