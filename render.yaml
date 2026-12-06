@@ -4,8 +4,28 @@ services:
     runtime: node
     plan: free
     branch: main
-    buildCommand: npm install --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
     envVars:
       - key: NODE_VERSION
         value: 20.19.0
+      - key: NEXT_PUBLIC_API_URL
+        value: https://heritage-loom-api.onrender.com
+
+  - type: web
+    name: heritage-loom-api
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20.19.0
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: heritage_loom
+      - key: JWT_SECRET
+        generateValue: true
